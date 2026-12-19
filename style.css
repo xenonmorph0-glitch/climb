@@ -1454,3 +1454,75 @@ body.almon { overflow: hidden; }
 .tiles.big button:active { transform: scale(.97); border-color: var(--accent); }
 #homecard.flash { animation: hcflash 1.2s ease-out; }
 @keyframes hcflash { 0%, 40% { box-shadow: 0 0 0 2px #3fd1a4, 0 0 24px rgba(63, 209, 164, .45); } 100% { box-shadow: none; } }
+
+/* Multipack: 5 blocs */
+.hmrow.multi { flex-direction: column; align-items: stretch; gap: 10px; }
+.hmtop { display: flex; align-items: center; gap: 12px; }
+.mpchips { display: flex; flex-wrap: wrap; gap: 8px; }
+.mpchips button { display: inline-flex; align-items: center; gap: 6px; padding: 9px 14px; border-radius: 99px; background: var(--card2); border: 1px solid var(--line); color: var(--muted); font-size: 13px; font-weight: 700; transition: background .2s, border-color .2s, color .2s; }
+.mpchips button .ic { width: 14px; height: 14px; }
+.mpchips button.on { background: rgba(63, 209, 164, .16); border-color: #3fd1a4; color: #3fd1a4; }
+
+/* Multipack guiat */
+.mpw .hg-mid b { font-size: clamp(60px, 20vw, 88px); }
+.mpx { font-size: 26px; font-weight: 800; color: var(--pc); margin-top: -6px; }
+.mplabel { display: flex; flex-direction: column; align-items: center; gap: 4px; margin: 0 0 14px; font-size: 17px; min-height: 52px; }
+.mplabel small { color: var(--muted); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; }
+.mpside { display: inline-block; padding: 3px 12px; border-radius: 99px; background: color-mix(in srgb, var(--pc) 22%, transparent); color: var(--pc); font-weight: 800; font-size: 13px; letter-spacing: .06em; text-transform: uppercase; }
+.mpex { margin-bottom: 12px; }
+.mpok { background: var(--pc); color: #111; border: 0; width: 84px; height: 84px; }
+.mpok .ic { width: 34px; height: 34px; }
+.mplog { width: 200px; }
+.mpw.lg .hg-img { display: block; }
+.mpw.setrest .hg-img img { width: 40px; height: 40px; }
+.mplog .sld output { color: #fff; font-size: 34px; font-weight: 900; }
+.mpw.lg .hg-pause { display: none !important; }
+
+/* Multipack: estiraments i número que llisca */
+.mpw.nx .hg-img img { width: 104px; height: 104px; }
+.mpw.setrest .hg-mid b, .mpw.setrest .hg-img { display: initial; }
+.mpw.lg .hg-img { display: block; }
+.mpw.lg .hg-img img { width: 40px; height: 40px; }
+#mpval { font-size: clamp(76px, 26vw, 112px) !important; display: inline-block; }
+#mpval.bl { animation: mpbl .22s ease-out; }
+#mpval.br { animation: mpbr .22s ease-out; }
+@keyframes mpbl { from { transform: translateX(14px); opacity: .5; } }
+@keyframes mpbr { from { transform: translateX(-14px); opacity: .5; } }
+.mphint { font-size: 12px; letter-spacing: .12em; color: var(--muted); margin-top: 2px; }
+.mpw .hg-stage { user-select: none; -webkit-user-select: none; }
+
+/* Multipack: pausa, controls i imatge del següent al descans */
+.mpctl { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 16px; }
+.mpctl button { display: inline-flex; align-items: center; gap: 6px; padding: 9px 14px; border-radius: 99px; background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .12); color: var(--text); font-size: 12px; font-weight: 700; }
+.mpctl button .ic { width: 16px; height: 16px; }
+.mpw.paused .hg-ring { opacity: .45; }
+.mpw.paused .hg-mid b { opacity: .6; }
+.mpw.rest .hg-img { display: block; }
+.mpw.rest .hg-img img { width: 84px; height: 84px; }
+.mpw.rest .hg-pause { display: none !important; }
+.mpw .hg-btn .ic { width: 28px; height: 28px; }
+.mppm { display: flex; justify-content: center; gap: 28px; margin: -6px 0 6px; }
+.mppm button { width: 52px; height: 52px; border-radius: 50%; padding: 0; font-size: 28px; font-weight: 700; line-height: 1; background: rgba(255, 255, 255, .07); border: 1px solid rgba(255, 255, 255, .14); color: #fff; }
+
+/* Multipack: que càpiga en pantalles baixes (el ✓ no pot quedar tapat pel menú) */
+.mpw .hg-stage { width: min(78vw, 300px, 38vh); margin: 2px auto 8px; }
+.mpw .hg-mid b { font-size: clamp(44px, min(20vw, 11vh), 88px); }
+#mpval { font-size: clamp(56px, min(24vw, 13vh), 112px) !important; }
+.mpw .mplabel { min-height: 0; margin-bottom: 10px; }
+.mpw .hg-sets { margin-bottom: 8px; }
+.mpw .hg-reps { margin-bottom: 12px; }
+.mpw.hg { padding-bottom: 16px; }
+@media (max-height: 760px) {
+  .mpw .hg-btn { width: 60px; height: 60px; }
+  .mpw .mpok { width: 68px; height: 68px; }
+  .mpw .mpctl { margin-top: 10px; }
+  .mpw .mppm { margin: -2px 0 4px; }
+  .mpw .mppm button { width: 44px; height: 44px; font-size: 24px; }
+}
+
+/* Resplendor de l'anell: s'esvaeix del tot just a la vora del cercle (abans es veia un quadrat clar al voltant) */
+.hg-glow { border-radius: 50%; background: radial-gradient(circle closest-side, color-mix(in srgb, var(--pc) 34%, transparent), color-mix(in srgb, var(--pc) 12%, transparent) 55%, transparent 100%); }
+.mprow { display: flex; align-items: center; justify-content: center; gap: 16px; margin-bottom: 8px; }
+.mprow .mplabel { margin: 0; min-width: 150px; }
+.mprow > button { flex: none; width: 46px; height: 46px; border-radius: 50%; padding: 0; font-size: 26px; font-weight: 700; line-height: 1; background: rgba(255, 255, 255, .07); border: 1px solid rgba(255, 255, 255, .14); color: #fff; }
+.mppm { display: none; }

@@ -76,7 +76,7 @@ const MUSC = [['dits', 'Dits', '指', '#ef5a3c'], ['esquena', 'Esquena', '背', 
 const MUSC_CLIMB = { dits: 1, esquena: .8, bracos: .5, core: .5, espatlles: .4, cames: .3 };
 const MUSC_CAT = { 'Dits i antebraços': { dits: 1 }, 'Esquena': { esquena: 1, bracos: .4 }, 'Braços': { bracos: 1 }, 'Core': { core: 1 },
   'Cames i malucs': { cames: 1 }, 'Espatlles i estabilitzadors': { espatlles: 1 }, 'Antagonistes': { antag: 1, espatlles: .3 } };
-const MUSC_HOME = { 'Hangboard a casa': { dits: 1 }, 'Dominades a la barra de casa': { esquena: 1, bracos: .5 }, 'Flexions a casa': { antag: 1, bracos: .3 },
+const MUSC_HOME = { 'Estiraments 10 min': { cames: .3, espatlles: .3, core: .2, dits: .2 }, 'Foam roller 10 min': { cames: .5, esquena: .5 }, "Estiraments d'avantbraços": { dits: 1 }, 'Mobilitat de canells': { dits: 1 }, 'Passejar 30 min': { cames: 1 }, 'Multipack': { core: 1, cames: 1, bracos: 1, antag: 1, espatlles: .6 }, 'Hangboard a casa': { dits: 1 }, 'Dominades a la barra de casa': { esquena: 1, bracos: .5 }, 'Flexions a casa': { antag: 1, bracos: .3 },
   'Fons a la cadira': { bracos: 1, antag: .4 }, 'Esquats a casa': { cames: 1 }, 'Circuit de core a casa': { core: 1 },
   'Mobilitat a casa': { espatlles: .5, cames: .3 }, 'Estiraments a casa': { espatlles: .3, dits: .2, cames: .2 } };
 function muscOf(name) {
@@ -91,18 +91,20 @@ function spread(parts, L) {
   parts.forEach(p => { const t = Object.values(p).reduce((a, b) => a + b, 0) || 1; Object.entries(p).forEach(([k, v]) => { r[k] = (r[k] || 0) + L * v / t / parts.length; }); });
   return r;
 }
-const HOME_MIN = 10, HOME_RPE = 6;   // un entreno a casa compta com ~10 min a esforç 6
+const HOME_MIN = 10, HOME_RPE = 6, HOME_RPE_BY = { 'Hangboard a casa': 7, 'Dominades a la barra de casa': 7, 'Multipack': 6 };   // un entreno a casa compta com ~10 min a esforç 6
 // Totes les activitats entre fa `to` i fa `from` dies: sessions i entrenos a casa, amb tipus, minuts, esforç, càrrega i músculs
+// Dies sencers enrere (0 = avui), sense dependre de l'hora ni dels canvis d'hora
+const ago = d => { const n = new Date(); return Math.round((new Date(n.getFullYear(), n.getMonth(), n.getDate()) - new Date(d + 'T00:00:00')) / 864e5); };
 function acts(from, to) {
-  const inR = d => { const x = daysAgo(d); return x >= from && x < to; }, out = [];
+  const inR = d => { const x = ago(d); return x >= from && x < to; }, out = [];
   S.sessions.filter(s => inR(s.date)).forEach(s => {
     const L = loadOf(s), parts = (s.exercises || []).map(e => muscOf(e.name)).filter(Boolean);
     if (s.type === 'escalada' || (s.climbs || []).length) parts.unshift(MUSC_CLIMB);
     out.push({ type: TYPES[s.type] ? s.type : 'escalada', date: s.date, min: s.duration || 0, rpe: s.rpe || 0, load: L, m: parts.length ? spread(parts, L) : {} });
   });
   (S.homeLog || []).filter(h => inR(h.date)).forEach(h => {
-    const L = HOME_MIN * HOME_RPE, p = muscOf(h.name);
-    out.push({ type: 'casa', date: h.date, min: HOME_MIN, rpe: HOME_RPE, load: L, m: p ? spread([p], L) : {} });
+    const mn = h.min || HOME_MIN, rp = h.rpe || HOME_RPE_BY[h.name] || HOME_RPE, L = mn * rp, p = h.g ? MUSC_MP[h.g] : muscOf(h.name);
+    out.push({ type: 'casa', date: h.date, min: mn, rpe: rp, load: L, m: p ? spread([p], L) : {} });
   });
   return out;
 }
@@ -182,6 +184,7 @@ function go(t) {
   if (!same && !matchMedia('(prefers-reduced-motion: reduce)').matches) leaveGhost(dir);
   tab = t; planOff = {}; pd = null; profEdit = false; if (t !== 'history') calOpen = null;
   if (t !== 'timer' && !itvRun) hgView = false;
+  if (t !== 'timer' && mp) mpStop();
   if (t !== 'session') startAsk = false;
   // El temporitzador no té botó propi (s'hi arriba des de la sessió): la barra manté "Sessió" il·luminada
   const navT = t === 'timer' ? 'session' : t;
@@ -379,7 +382,7 @@ function chooseStart(k) {
   startAsk = false;
   if (k === 'climb') return beginSession();
   // A casa: si només en queda un per fer i té timer (l'hangboard), comença directament; si no, es mostra la llista de casa
-  const left = homeItems().filter(n => homeOn(n).length < HOME_MAX);
+  const left = homeItems().filter(n => homeOn(n).length < homeMax(n));
   if (left.length === 1 && EX_PRESETS[left[0]]) return startHomeTimer(left[0]);
   render();
   const h = document.getElementById('homecard'); if (h) { h.scrollIntoView({ behavior: 'smooth', block: 'start' }); h.classList.remove('flash'); void h.offsetWidth; h.classList.add('flash'); }
@@ -559,7 +562,7 @@ function itvTotal() {
   return `Total ${fmt(t)} · ${itv.sets * itv.reps} ${itv.sets * itv.reps === 1 ? 'repetició' : 'repeticions'}`;
 }
 // Resum curt d'un preset per mostrar sota el nom de l'exercici (ex. "4×10 s / 10 s · 3 sèries")
-const itvPresetLabel = p => `${p.reps}×${p.work} s${p.rest ? ` / ${p.rest} s` : ''}${p.sets > 1 ? ` · ${p.sets} sèries` : ''}`;
+const itvPresetLabel = p => p.reps === 1 ? `${p.sets} sèries × ${p.work} s${p.setRest ? ` · ${p.setRest % 60 ? p.setRest + ' s' : p.setRest / 60 + ' min'} descans` : ''}` : `${p.reps}×${p.work} s${p.rest ? ` / ${p.rest} s` : ''}${p.sets > 1 ? ` · ${p.sets} sèries` : ''}`;
 function setItv(k, el) {
   const v = Math.max(ITV_MIN[k], Math.min(k === 'reps' || k === 'sets' ? 99 : 3600, parseInt(el.value) || 0));
   itv[k] = v; el.value = v; saveItv();
@@ -569,7 +572,7 @@ function setItv(k, el) {
 // Pantalla encesa mentre hi ha una sessió, l'escalfament o el temporitzador en marxa (si el navegador ho permet)
 let wakeL = null;
 async function wakeSync() {
-  const want = !!(S.active || itvRun || (wz && wz.phase !== 'intro' && wz.phase !== 'done'));
+  const want = !!(S.active || itvRun || mp || (wz && wz.phase !== 'intro' && wz.phase !== 'done'));
   try {
     if (want && !wakeL && 'wakeLock' in navigator && document.visibilityState === 'visible') { wakeL = await navigator.wakeLock.request('screen'); wakeL.addEventListener('release', () => { wakeL = null; }); }
     else if (!want && wakeL) { const w = wakeL; wakeL = null; await w.release(); }
@@ -605,8 +608,8 @@ function itvStop() {
   clearTimeout(itvTimer); itvRun = null; itvSync(); wakeSync();
   // Entreno a casa (fora de la sessió): queda apuntat i torna a la pestanya Sessió
   if (itvDone && itvFrom && itvFrom.tab === 'casa') {
-    const nm = itvFrom.name; homeAdd(nm); itvFrom = null; itvSync();
-    toast(`+${G_HOME} tirades · ${homeOn(nm).length}/${HOME_MAX}`);
+    const nm = itvFrom.name; homeAdd(nm, { min: Math.max(1, Math.round((itv.sets * (itv.reps * itv.work + (itv.reps - 1) * itv.rest) + (itv.sets - 1) * itv.setRest) / 60)) }); itvFrom = null; itvSync();
+    toast(`+${G_HOME} tirades · ${homeOn(nm).length}/${homeMax(nm)}`);
     setTimeout(() => { if (!itvRun && tab === 'timer') go('session'); }, 2600);
     return;
   }
@@ -622,7 +625,11 @@ function itvStop() {
 }
 // Timers predefinits per a exercicis concrets (treball, descans, repeticions, sèries, descans entre sèries)
 const HANGBOARD_EX = 'Hangboard a casa';
-const EX_PRESETS = { [HANGBOARD_EX]: { work: 10, rest: 50, reps: 10, sets: 1, setRest: 0 } };
+const EX_PRESETS = {
+  [HANGBOARD_EX]: { work: 10, rest: 50, reps: 10, sets: 1, setRest: 0 },
+  // Dominades: 10 sèries de 30 s d'activitat amb 1 min de descans
+  'Dominades a la barra de casa': { work: 30, rest: 60, reps: 10, sets: 1, setRest: 0 }
+};
 let itvFrom = null;   // d'on s'ha obert el temporitzador (per tornar-hi sol en acabar)
 const G_HANG_BONUS = 30;
 let hgView = false;    // pantalla visual de l'entrenament guiat (es manté fins que surts, per veure el final)
@@ -638,7 +645,7 @@ function itvBackToSession() { go('session'); }
 const HG_C = 2 * Math.PI * 88;
 const HG_PH = { ready: 'ready', work: 'work', rest: 'rest', setrest: 'setrest' };
 function viewHang() {
-  const img = EXIMG[HANGBOARD_EX] ? `<img src="exercicis/${EXIMG[HANGBOARD_EX]}" alt="">` : '';
+  const nm = (itvFrom && itvFrom.name) || HANGBOARD_EX, img = EXIMG[nm] ? `<img src="exercicis/${EXIMG[nm]}" alt="">` : '';
   return `<div class="card hg" id="hgw">
     ${S.active || itvFrom ? `<button class="dayback" aria-label="Tornar a la sessió" onclick="itvBackToSession()"><svg viewBox="0 0 24 24"><path d="M15 5L8 12L15 19"/></svg></button>` : ''}
     <div class="hg-stage"><div class="hg-glow"></div>
@@ -705,6 +712,7 @@ function itvSync(left) {
   document.querySelectorAll('.itvin').forEach(i => i.disabled = !!r);
 }
 function viewItv() {
+  if (mp) return viewMp();
   if (hgView) return viewHang();
   const f =(k, lbl) => `<div><label>${lbl}</label><input class="itvin" type="number" inputmode="numeric" min="${ITV_MIN[k]}" value="${itv[k]}" onchange="setItv('${k}',this)"></div>`;
   const back = itvFrom && S.active ? `<button class="dayback" aria-label="Tornar a la sessió" onclick="itvBackToSession()"><svg viewBox="0 0 24 24"><path d="M15 5L8 12L15 19"/></svg></button>` : '';
@@ -846,7 +854,10 @@ const IC = {
   check: '<path d="M5 12.5L10 17.5L19 7"/>',
   back: '<path d="M19 12H5M11 6L5 12L11 18"/>',
   next: '<path d="M5 12H19M13 6L19 12L13 18"/>',
-  warn: '<path d="M12 3.5L21.5 20H2.5Z"/><path d="M12 10V14.5M12 17.4V17.5"/>'
+  warn: '<path d="M12 3.5L21.5 20H2.5Z"/><path d="M12 10V14.5M12 17.4V17.5"/>',
+  pause: '<path d="M8.5 5v14M15.5 5v14"/>',
+  restart: '<path d="M4.5 12a7.5 7.5 0 1 0 2.3-5.4"/><path d="M4.5 4v4.8h4.8"/>',
+  skip: '<path d="M5 5l7 7-7 7M13 5l7 7-7 7"/>'
 };
 const ic = k => IC[k] ? `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${IC[k]}</svg>` : '';
 const warnI = () => `<span class="wi">${ic('warn')}</span>`;
@@ -929,22 +940,35 @@ function setGymLoad(i, v) {
   a.gymLoad[i] = +v || 0;
   syncGym();
 }
-function finishSession() {
-  const a = S.active;
+function finishSession(endAt, auto) {
+  const a = S.active, end = typeof endAt === 'number' ? endAt : Date.now();
   S.sessions.unshift({
     id: a.id, date: a.date, type: a.type, warmup: a.warmup, climbs: a.climbs, exercises: a.exercises,
-    duration: a.past ? Math.max(1, +a.dur || 60) : Math.max(1, Math.round((Date.now() - a.start) / 60000)),
+    duration: a.past ? Math.max(1, +a.dur || 60) : Math.max(1, Math.round((end - a.start) / 60000)),
     rpe: a.rpe || 5, fatigue: a.fatigue || 5
   });
   const s0 = S.sessions[0];
   if (a.past) S.sessions.sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : y.id - x.id));
   S.active = null; restEnd = 0; itvFrom = null; save(); go('home');
-  toast(`Sessió desada · ${s0.duration} min${(s0.climbs || []).length ? ` · ${s0.climbs.length} vies` : ''}`);
+  toast(`${auto ? 'Sessió tancada per inactivitat (−1 h) · ' : 'Sessió desada · '}${s0.duration} min${(s0.climbs || []).length ? ` · ${s0.climbs.length} vies` : ''}`);
 }
 // Les confirmacions es fan dins la pàgina (confirm() no funciona a tots els navegadors)
 let discardAsk = false;
 function askDiscard(v) { discardAsk = v; render(); }
 function cancelSession() { discardAsk = false; S.active = null; itvFrom = null; save(); go('home'); }
+// Inactivitat: si la sessió porta 1 h sense cap activitat (tocs, vies, exercicis, temporitzadors) es tanca sola i es resta aquella hora de la durada
+const IDLE_MS = 60 * 60e3;
+function touchActive() { const a = S.active; if (!a || a.past) return; const n = Date.now(); a.last = n; if (n - (a.sv || 0) > 20000) { a.sv = n; save(); } }
+document.addEventListener('pointerdown', touchActive, true); document.addEventListener('keydown', touchActive, true);
+function idleCheck() {
+  const a = S.active; if (!a || a.past) return;
+  if (!a.last) a.last = a.start;
+  if (itvRun || mp || (wz && wz.phase !== 'intro' && wz.phase !== 'done')) { a.last = Date.now(); return; }   // un temporitzador en marxa també és activitat
+  if (Date.now() - a.last < IDLE_MS) return;
+  const empty = !(a.climbs || []).length && !(a.exercises || []).length;
+  if (empty && a.last - a.start < 5 * 60e3) { cancelSession(); toast('Sessió buida tancada per inactivitat'); } else finishSession(a.last, true);
+}
+setInterval(idleCheck, 30000); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') idleCheck(); });
 
 // ---------- Historial ----------
 // Detall d'una sessió: es mostra en tocar el dia al calendari
@@ -1016,7 +1040,7 @@ function viewDay(ds) {
   const byG = {}; climbs.forEach(c => { byG[c.grade] = (byG[c.grade] || 0) + 1; });
   const grades = Object.entries(byG).sort((a, b) => gi(b[0]) - gi(a[0]));
   const back = `<button class="dayback" aria-label="Tornar al calendari" onclick="calClose()"><svg viewBox="0 0 24 24"><path d="M15 5L8 12L15 19"/></svg></button>`;
-  const hm = {}; homeLog().filter(h => h.date === ds).forEach(h => { hm[h.name] = (hm[h.name] || 0) + 1; });
+  const hm = {}; homeLog().filter(h => h.date === ds).forEach(h => { const k = h.name; hm[k] = (hm[k] || 0) + 1; });
   const hmC = Object.keys(hm).length ? `<div class="card"><h2>A casa</h2><p class="chips">${Object.entries(hm).map(([n, k]) => `<span class="tag">${ic('home')}${esc(n)} ×${k}</span>`).join(' ')}</p></div>` : '';
   const addP = ds <= today() && !S.active ? `<button class="small pastbtn" onclick="beginPast('${ds}')">${ic('back')}Afegir una sessió aquest dia</button>` : '';
   if (!ss.length) return `<div class="card">${back}<h2 class="dayh">${dayLong(ds)}</h2>
@@ -1027,7 +1051,7 @@ function viewDay(ds) {
       <div class="stat"><b>${climbs.length ? climbs.length : ex.length}</b><span>${climbs.length ? 'vies' : 'exercicis'}</span></div>
       <div class="stat"><b>${rpe}</b><span>esforç</span></div>
     </div>
-    ${(() => { const x = daysAgo(ds), m = muscSum(acts(x, x + 1)); return Object.keys(m).length ? muscBars(m) : ''; })()}
+    ${(() => { const x = ago(ds), m = muscSum(acts(x, x + 1)); return Object.keys(m).length ? muscBars(m) : ''; })()}
     ${best ? `<p style="margin:12px 0 4px">Millor: ${dot(best)}<b>${best}</b>${flash === null ? '' : ` <span class="muted">· ${flash} % flash</span>`}</p>
     <p class="chips">${grades.map(([g, n]) => `<span class="tag">${dot(g)}${g} ×${n}</span>`).join(' ')}</p>` : ''}
     ${ex.length && climbs.length ? `<p class="muted" style="margin:6px 0 0">+ ${ex.length} exercicis</p>` : ''}
@@ -1171,9 +1195,8 @@ function buildPlan() {
 // Un apartat per cada grup muscular (de més a menys prioritat) + Escalada i Recuperació. Els exercicis són xips.
 const PLAN_CATALOG = {
   'Escalada': ['Kilter board', 'Autos', 'Bloc límit', 'Resistència', 'Lliure', 'Volum fàcil', 'Tècnica de peus', '4×4'],
-  // Per als dies que no vas al roco: tot el que es pot fer a casa amb poc material (barra, hangboard, cadira)
-  'A casa': ['Hangboard a casa', 'Dominades a la barra de casa', 'Flexions a casa', 'Fons a la cadira', 'Esquats a casa', 'Circuit de core a casa',
-    'Mobilitat a casa', 'Estiraments a casa'],
+  // Entreno a casa: només 3 opcions
+  'A casa': ['Hangboard a casa', 'Dominades a la barra de casa', 'Multipack'],
   'Dits i antebraços': ['Suspensions màximes al llistó', 'Dits 5×10', 'Campus', 'Wrist roller', 'Pinça amb disc', 'Curl de canell invers', 'Curl de canell',
     'Repeaters 7/3', 'Penjades a regleta 20 mm', 'Penjades a mà oberta', 'Massilla per als dits'],
   'Esquena': ['Dominades', 'Sèries de dominades', 'Dominades excèntriques', 'Dominades amb llast', 'Remada amb manuelles', 'Remada invertida', 'Lock-off a 90°'],
@@ -1187,6 +1210,7 @@ const PLAN_CATALOG = {
 };
 // Imatges dels exercicis (silueta): nom del pla -> fitxer a exercicis/
 const EXIMG = {
+  'Multipack': 'multipack.png',
   'Kilter board': 'kilter-board.png',
   'Toes to bar': 'toes-to-bar.png',
   'Esquats': 'esquats.png',
@@ -1268,24 +1292,209 @@ function openPlanAdd(i, g = 'Escalada') { planAdd = i; planGroup = g; planTabX =
 function closePlanAdd() { planAdd = -1; render(); }
 function setPlanGroup(g) { planGroup = g; render(); }
 const HOME_EX = () => PLAN_CATALOG['A casa'];
-const isHomeEx = name => HOME_EX().includes(name);
+const HOME_OLD = ['Flexions a casa', 'Fons a la cadira', 'Esquats a casa', 'Circuit de core a casa', 'Mobilitat a casa', 'Estiraments a casa'];
+const isHomeEx = name => HOME_EX().includes(name) || HOME_OLD.includes(name);
 const homeOnly = list => list.length > 0 && list.every(isHomeEx);
 
-// ---------- Entrenos a casa: van a part de les sessions. Cada exercici es pot fer 2 cops al dia (normalment amb ~6 h entre mig) ----------
+// ---------- Entrenos a casa: van a part de les sessions. L'hangboard es fa 2 cops al dia (normalment amb ~6 h entre mig); la resta, 1 ----------
 const HOME_GAP = 6 * 3600e3, HOME_MAX = 2, G_HOME = 20;
+// Només l'hangboard es fa 2 cops al dia; la resta, 1
+const homeMax = name => name === HANGBOARD_EX ? 2 : 1;
 const homeLog = () => (S.homeLog = S.homeLog || []);
 const homeOn = (name, d = today()) => homeLog().filter(h => h.date === d && h.name === name);
 // Els d'avui al pla; si el pla d'avui no en té cap, l'hangboard
 function homeItems() { const p = planDay((new Date().getDay() + 6) % 7).filter(isHomeEx); return p.length ? p : [HANGBOARD_EX]; }
-function homeAdd(name) {
-  if (homeOn(name).length >= HOME_MAX) return false;
-  homeLog().push({ date: today(), name, t: Date.now() }); save(); return true;
+function homeAdd(name, extra) {
+  if (homeOn(name).length >= homeMax(name)) return false;
+  homeLog().push({ date: today(), name, t: Date.now(), ...extra }); save(); return true;
 }
 function homeTap(name) {
-  if (homeOn(name).length >= HOME_MAX) return;
+  if (homeOn(name).length >= homeMax(name)) return;
   if (EX_PRESETS[name]) return startHomeTimer(name);
-  homeAdd(name); render(); toast(`${name} · ${homeOn(name).length}/${HOME_MAX}`);
+  homeAdd(name); render(); toast(`${name}${homeMax(name) > 1 ? ` · ${homeOn(name).length}/${homeMax(name)}` : ''}`);
 }
+// ---------- Multipack: entreno guiat que va rotant entre core, cames, braços i estiraments (un grup cada cop) ----------
+// k: 't' = temps (segons), 'r' = repeticions, 'c' = cicles (on/off), 'n' = sense temps (toques «següent»); v = temps o repeticions
+// inicials; s = sèries; sd = es fa per cada costat. Les sèries s'INTERCALEN amb els altres exercicis del grup (1a sèrie de tots,
+// després la 2a de tots) perquè cada múscul descansi més. Descans de 60 s entre sèries. En acabar un exercici de repeticions,
+// indiques quantes en vas fer (lliscant el número) i la propera vegada l'objectiu és aquest número (S.mpReps).
+const MP_REST = 60;
+const MP_PARTS = {
+  core: { n: 'Core', ex: [
+    { n: 'L-sit', k: 't', v: 30, s: 2, img: 'l-sit.png' },
+    { n: 'Planxa', k: 't', v: 60, s: 2, img: 'planxa.png' },
+    { n: 'Elevacions de cames estirat', k: 'r', v: 15, s: 2, img: 'elevacions-cames.png' },
+    { n: 'Planxa lateral', k: 't', v: 30, s: 2, sd: 1, img: 'planxa-lateral.png' }] },
+  cames: { n: 'Cames', ex: [
+    { n: 'Deep squats', k: 'r', v: 30, s: 2, img: 'esquats.png' },
+    { n: 'Bessons pujant', k: 'r', v: 20, s: 2, sd: 1, img: 'elevacions-bessons.png' },
+    { n: 'Pistol squats', k: 'r', v: 5, s: 2, sd: 1, img: 'pistol-squats.png' },
+    { n: 'Davant i darrere', k: 'r', v: 20, s: 2, sd: 1, img: 'davant-darrere.png' }] },
+  bracos: { n: 'Braços', ex: [
+    { n: 'Flexions', k: 'r', v: 15, s: 2, img: 'flexions.png' },
+    { n: 'Fons (dips)', k: 'r', v: 20, s: 2, img: 'fons-triceps.png' }] },
+  // Estiraments, en ordre lògic: a quatre grapes (canells, gat, esquena), boca avall (abdominals, quàdriceps), asseguda (papallona, isquios) i, al final, obrir cames
+  estir: { n: 'Estiraments', ex: [
+    { n: 'Avantbraços', k: 'n', s: 1, img: 'estiraments-avantbracos.png' },
+    { n: 'Gat', k: 'n', s: 1, img: 'gat.png' },
+    { n: 'Esquena', k: 'n', s: 1, img: 'esquena.png' },
+    { n: 'Abdominals', k: 'n', s: 1, img: 'estirament-abdominals.png' },
+    { n: 'Quàdriceps', k: 'n', s: 1, img: 'quadriceps.png' },
+    { n: 'Papallona', k: 'n', s: 1, img: 'papallona.png' },
+    { n: 'Isquios', k: 'n', s: 1, img: 'isquios.png' },
+    { n: 'Obrir cames', k: 'c', on: 8, off: 8, reps: 4, s: 2, img: 'obrir-cames.png' }] }
+};
+const MUSC_MP = { pack: { core: 1, cames: 1, bracos: 1, espatlles: .3, dits: .2 } };
+// El Multipack és sempre un sol pack: core, cames i braços intercalats exercici a exercici (1a sèrie de tots, després la 2a de tots)
+// i, al final, els estiraments. Mateix ordre cada cop.
+const mpMain = (() => { const o = [], p = [MP_PARTS.core.ex, MP_PARTS.cames.ex, MP_PARTS.bracos.ex]; for (let j = 0; j < 4; j++) p.forEach(a => { if (a[j]) o.push(a[j]); }); return o; })();
+const MP_G = { pack: { n: 'Multipack', ex: [...mpMain, ...MP_PARTS.estir.ex.map(e => ({ ...e, seg: 1 }))] } };
+// Músculs del Multipack, calculats dels seus exercicis (cada sèrie pesa igual; per costat compta doble; els estiraments pesen un quart)
+const MP_MUSC = { 'L-sit': { core: 1, bracos: .3, espatlles: .3 }, 'Planxa': { core: 1, espatlles: .4 }, 'Elevacions de cames estirat': { core: 1 }, 'Planxa lateral': { core: 1, espatlles: .3 },
+  'Deep squats': { cames: 1 }, 'Bessons pujant': { cames: 1 }, 'Pistol squats': { cames: 1, core: .2 }, 'Davant i darrere': { cames: .8, core: .2 }, 'Flexions': { bracos: .7, espatlles: .4, core: .2 }, 'Fons (dips)': { bracos: .8, espatlles: .4 },
+  'Avantbraços': { dits: 1 }, 'Gat': { esquena: .7, core: .3 }, 'Esquena': { esquena: 1 }, 'Abdominals': { core: 1 }, 'Quàdriceps': { cames: 1 }, 'Papallona': { cames: 1 }, 'Isquios': { cames: 1 }, 'Obrir cames': { cames: 1 } };
+MUSC_MP.pack = (() => { const r = {}; MP_G.pack.ex.forEach(e => { const w = (e.seg ? .25 : 1) * e.s * (e.sd ? 2 : 1), m = MP_MUSC[e.n] || {}, t = Object.values(m).reduce((a, b) => a + b, 0) || 1; Object.entries(m).forEach(([k, v]) => { r[k] = (r[k] || 0) + w * v / t; }); }); return r; })();
+let mp = null;
+const mpTarget = e => e.k === 'r' ? (S.mpReps && S.mpReps[e.n]) || e.v : e.v;
+function mpBuild(g) {
+  const ex = MP_G[g].ex, units = [];
+  [0, 1].forEach(seg => { const ids = ex.map((e, ei) => ei).filter(ei => (ex[ei].seg || 0) === seg), maxS = Math.max(...ids.map(ei => ex[ei].s));
+    for (let r = 1; r <= maxS; r++) ids.forEach(ei => { if (ex[ei].s >= r) units.push({ ei, s: r }); }); });   // sèries intercalades
+  const st = [{ t: 'ready', end: 3 }];
+  units.forEach((u, ui) => {
+    const e = ex[u.ei];
+    if (e.k === 'c') for (let r = 1; r <= e.reps; r++) {
+      st.push({ t: 'work', ei: u.ei, s: u.s, u: ui, r, nr: e.reps, v: e.on, end: e.on });
+      if (r < e.reps) st.push({ t: 'rest', ei: u.ei, s: u.s, u: ui + .4, r, nr: e.reps, end: e.off, short: true });
+    } else (e.sd ? ['Esquerra', 'Dreta'] : [null]).forEach(side => st.push(e.k === 'r' ? { t: 'log', ei: u.ei, s: u.s, u: ui, side, v: mpTarget(e), end: 0 } : { t: 'work', ei: u.ei, s: u.s, u: ui, side, v: mpTarget(e), end: e.k === 't' ? e.v : 0 }));
+    const nx = units[ui + 1];
+    if (nx && e.k !== 'n') st.push({ t: 'rest', ei: nx.ei, s: nx.s, u: ui + .5, end: MP_REST });
+  });
+  return st;
+}
+function startMultipack(g) {
+  if (mp || itvRun || homeOn('Multipack').length >= homeMax('Multipack')) return;
+  g = 'pack'; audioOn();
+  mp = { g, t0: Date.now(), steps: mpBuild(g), i: 0, val: 0, lastv: {}, timer: null, last: 0, warned: false };
+  itvFrom = null; hgView = false; go('timer'); mpGo(0, Date.now());
+}
+function mpStop() { if (mp) { clearTimeout(mp.timer); mp = null; } wakeSync(); }
+function mpQuit() { mpStop(); go('session'); }
+function mpGo(i, t0) {
+  const m = mp; if (!m) return;
+  m.i = i; const st = m.steps[i]; m.last = 0; m.warned = false; m.paused = 0;
+  st.at = st.end ? t0 + st.end * 1000 : 0;
+  if (st.t === 'log') m.val = (m.lastv && m.lastv[MP_G[m.g].ex[st.ei].n]) || st.v;
+  mpDraw(); wakeSync(); mpTick();
+}
+function mpAdvance(t0, snd = true) {
+  const m = mp; if (!m) return;
+  if (m.i + 1 >= m.steps.length) return mpFinish();
+  if (snd) sndEnd();
+  mpGo(m.i + 1, t0);
+}
+function mpOk() { const m = mp; if (!m || m.steps[m.i].at) return; mpAdvance(Date.now(), false); beep(1320, 90); }
+function mpSkip() { const m = mp; if (m && m.steps[m.i].t === 'rest') mpAdvance(Date.now(), false); }
+function mpLog() { const m = mp, st = m && m.steps[m.i]; if (!st || st.t !== 'log') return; const nm = MP_G[m.g].ex[st.ei].n; m.lastv[nm] = m.val; m.best = m.best || {}; m.best[nm] = Math.max(m.best[nm] || 0, m.val); (S.mpReps = S.mpReps || {})[nm] = m.best[nm]; save(); mpAdvance(Date.now(), false); }
+function mpFinish() {
+  const m = mp; clearTimeout(m.timer); m.done = true; sndDone();
+  homeAdd('Multipack', { g: m.g, min: Math.max(1, Math.round((Date.now() - m.t0) / 60000)) }); save();
+  mpDraw(); wakeSync(); toast(`+${G_HOME} tirades`);
+  setTimeout(() => { if (mp && mp.done) { mpStop(); if (tab === 'timer') go('session'); } }, 2600);
+}
+// Pausa: guarda el temps que quedava i el recupera en continuar
+function mpPause() {
+  const m = mp, st = m && m.steps[m.i]; if (!m || m.done || !st.end) return;
+  if (m.paused) { st.at = Date.now() + m.paused; m.paused = 0; m.last = 0; mpDraw(); mpTick(); }
+  else { m.paused = Math.max(1, st.at - Date.now()); clearTimeout(m.timer); mpDraw(); }
+}
+const mpDisp = st => st.u === undefined ? -1 : st.t === 'rest' && !st.short ? Math.ceil(st.u) : Math.floor(st.u);   // exercici que es veu (al descans, el següent)
+// Reiniciar: torna al principi de l'exercici que es veu (al descans, reinicia el descans)
+function mpRestart() {
+  const m = mp; if (!m || m.done) return; const st = m.steps[m.i]; let j = m.i;
+  if (st.t !== 'ready' && !(st.t === 'rest' && !st.short)) { const k = m.steps.findIndex(x => (x.t === 'work' || x.t === 'log') && Math.floor(x.u) === mpDisp(st)); if (k >= 0) j = k; }
+  mpGo(j, Date.now());
+}
+// Passar: salta l'exercici que es veu i va al següent (sense apuntar-ne les repeticions)
+// Enrere: torna a l'exercici anterior (si ja n'has fet repeticions, les tornes a apuntar)
+function mpBack() {
+  const m = mp; if (!m || m.done) return; const d = mpDisp(m.steps[m.i]);
+  const k = m.steps.findIndex(x => (x.t === 'work' || x.t === 'log') && Math.floor(x.u) === d - 1);
+  mpGo(k >= 0 ? k : 0, Date.now());
+}
+function mpSkipEx() {
+  const m = mp; if (!m || m.done) return; const d = mpDisp(m.steps[m.i]);
+  const j = m.steps.findIndex((x, k) => k > m.i && (x.t === 'work' || x.t === 'log') && Math.floor(x.u) > d);
+  if (j < 0) return mpFinish();
+  mpGo(j, Date.now());
+}
+function mpTick() {
+  const m = mp; if (!m || m.done || m.paused) return; clearTimeout(m.timer);
+  const st = m.steps[m.i]; if (!st.at) return;
+  const left = (st.at - Date.now()) / 1000;
+  if (left <= 0) return mpAdvance(st.at);
+  const sec = Math.ceil(left);
+  if (sec >= 1 && sec <= 3 && m.last !== sec) { m.last = sec; sndCount(); }
+  if (st.t === 'rest' && !st.short && !m.warned && left <= 10) { m.warned = true; if (sec >= 9) sndWarn(); }
+  mpDrawTick(left, st);
+  m.timer = setTimeout(mpTick, Math.max(5, Math.min(250, ((left - Math.floor(left)) * 1000 || 1000) + 4)));
+}
+// Repeticions fetes: el número és al mig; llisca cap a l'esquerra per sumar 1 i cap a la dreta per restar-ne 1 (cada ~40 px = 1 més;
+// un gest curt també compta com 1)
+let mpDrag = null;
+function mpBump(d) {
+  const m = mp; if (!m) return; const v = Math.max(1, Math.min(200, m.val + d)); if (v === m.val) return; m.val = v;
+  const n = $('mpval'); if (n) { n.textContent = v; n.classList.remove('bl', 'br'); void n.offsetWidth; n.classList.add(d > 0 ? 'bl' : 'br'); }
+}
+function mpDown(e) { mpDrag = { x: e.clientX, n: 0 }; try { e.currentTarget.setPointerCapture(e.pointerId); } catch {} }
+function mpMove(e) {
+  if (!mpDrag) return;
+  const t = Math.trunc((mpDrag.x - e.clientX) / 40);   // cap a l'esquerra = positiu
+  if (t !== mpDrag.n) { mpBump(t - mpDrag.n); mpDrag.n = t; }
+}
+function mpUp(e) {
+  if (!mpDrag) return;
+  const dx = mpDrag.x - e.clientX; if (mpDrag.n === 0 && Math.abs(dx) >= 14) mpBump(dx > 0 ? 1 : -1);
+  mpDrag = null;
+}
+function mpImg(e, g) { return `<img src="exercicis/${e && e.img ? e.img : 'multipack.png'}" alt="">`; }
+const mpCls = (m, st) => 'card hg mpw ' + (m.done ? 'done' : st.t === 'work' ? 'work' : st.t === 'log' ? 'setrest lg' : st.t) + (st.t === 'work' && MP_G[m.g].ex[st.ei].k === 'n' ? ' nx' : '') + (m.paused ? ' paused' : '');
+function mpInner() {
+  const m = mp, g = MP_G[m.g], st = m.steps[m.i], e = g.ex[st.ei || 0], k = e.k;
+  const nm = st.t === 'rest' && !st.short ? `Següent: ${esc(e.n)}` : st.t === 'ready' ? esc(g.n) : esc(e.n);
+  const sd = st.side ? `<span class="mpside">${st.side}</span>` : '';
+  const det = st.t === 'work' || st.t === 'log' || st.t === 'rest' ? (k === 'n' ? '' : `${sd}<small>${st.r ? `rep ${st.r}/${st.nr} · ` : ''}sèrie ${st.s}/${e.s}</small>`) : '';
+  const isLog = st.t === 'log', manual = !st.end && !isLog && st.t === 'work';
+  const val = isLog ? `<b id="mpval">${m.val}</b>` : k === 'n' && st.t === 'work' ? '' : st.t === 'work' && k === 'r' ? `<b id="mpn">${st.v}</b><span class="mpx">×</span>` : `<b id="mpn">${st.end}</b>`;
+  const btn = manual ? `<button class="hg-btn mpok" aria-label="${k === 'n' ? 'Següent' : 'Fet'}" onclick="mpOk()">${ic(k === 'n' ? 'next' : 'check')}</button>`
+    : isLog ? `<button class="hg-btn mpok" aria-label="Desar" onclick="mpLog()">${ic('check')}</button>`
+    : `<button class="hg-btn" aria-label="${m.paused ? 'Continuar' : 'Pausa'}" onclick="mpPause()">${ic(m.paused ? 'play' : 'pause')}</button>`;
+  // Controls: reiniciar l'exercici, saltar el descans (només al descans) i passar a l'exercici següent
+  const ctl = `<div class="mpctl"><button aria-label="Exercici anterior" onclick="mpBack()">${ic('back')}<span>Enrere</span></button><button aria-label="Reiniciar" onclick="mpRestart()">${ic('restart')}<span>Reiniciar</span></button>${st.t === 'rest' && !st.short ? `<button aria-label="Saltar el descans" onclick="mpSkip()">${ic('next')}<span>Descans</span></button>` : ''}<button aria-label="Passar a l'exercici següent" onclick="mpSkipEx()">${ic('skip')}<span>Passar</span></button></div>`;
+  // sèries fetes de l'exercici actual (les unitats anteriors són les ja acabades)
+  const done = ei => new Set(m.steps.filter(x => (x.t === 'work' || x.t === 'log') && x.ei === ei && x.u < st.u).map(x => x.s)).size;
+  const sets = k === 'n' || !e.s ? '' : [...Array(e.s)].map((_, i) => `<i class="${m.done || done(st.ei) > i ? 'done' : (st.t === 'work' || st.t === 'log') && st.s === i + 1 ? 'cur' : ''}"></i>`).join('');
+  const exs = g.ex.map((x, i) => { const dn = m.done ? x.s : done(i), f = Math.min(1, (dn + (i === st.ei && (st.t === 'work' || st.t === 'log') ? .5 : 0)) / x.s); return `<i class="${f >= 1 ? 'done' : ''}" style="--f:${f}"><b></b></i>`; }).join('');
+  const stage = isLog ? ' style="touch-action:none;user-select:none" onpointerdown="mpDown(event)" onpointermove="mpMove(event)" onpointerup="mpUp(event)" onpointercancel="mpUp(event)"' : '';
+  return `<button class="dayback" aria-label="Sortir" onclick="mpQuit()"><svg viewBox="0 0 24 24"><path d="M15 5L8 12L15 19"/></svg></button>
+    <div class="hg-stage"${stage}><div class="hg-glow"></div>
+      <svg class="hg-ring" viewBox="0 0 200 200" aria-hidden="true"><circle class="t" cx="100" cy="100" r="88"/><circle class="p" id="mpr" cx="100" cy="100" r="88" style="stroke-dasharray:${HG_C.toFixed(1)};stroke-dashoffset:0"/></svg>
+      <div class="hg-mid"><span class="hg-img">${mpImg(e, m.g)}</span><span class="hg-pause" aria-hidden="true"><i></i><i></i></span>${m.done ? '' : val}${isLog ? '<span class="mphint" aria-hidden="true">‹ +1 &nbsp;·&nbsp; −1 ›</span>' : ''}
+        <span class="hg-win" aria-hidden="true">${ic('check')}<em>+${G_HOME}<small lang="ja">運</small></em></span></div></div>
+<div class="mprow">${isLog ? '<button aria-label="Una menys" onclick="mpBump(-1)">−</button>' : ''}<p class="mplabel"><b>${nm}</b>${det}</p>${isLog ? '<button aria-label="Una més" onclick="mpBump(1)">+</button>' : ''}</div>
+    <div class="hg-sets mpex" aria-hidden="true">${exs}</div>
+    <div class="hg-reps" aria-hidden="true">${sets}</div>${m.done ? '' : btn + ctl}`;
+}
+function mpDraw() {
+  const w = $('mpw'); if (!w || !mp) return;
+  const st = mp.steps[mp.i]; w.className = mpCls(mp, st); w.innerHTML = mpInner();
+  if (mp.paused) mpDrawTick(mp.paused / 1000, st);
+}
+function mpDrawTick(left, st) {
+  const r = $('mpr'); if (r) r.style.strokeDashoffset = (HG_C * (1 - Math.max(0, Math.min(1, left / st.end)))).toFixed(1);
+  const n = $('mpn'); if (n) { const v = String(Math.max(0, Math.ceil(left))); if (n.textContent !== v) n.textContent = v; }
+}
+function viewMp() { return `<div class="${mpCls(mp, mp.steps[mp.i])}" id="mpw">${mpInner()}</div>`; }
 function homeUndo(name) {
   const l = homeLog(); for (let k = l.length - 1; k >= 0; k--) if (l[k].date === today() && l[k].name === name) { l.splice(k, 1); break; }
   save(); render();
@@ -1299,19 +1508,22 @@ function startHomeTimer(name) {
 const fmtWait = ms => { const m = Math.ceil(ms / 60000); return m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ' ' + (m % 60) : ''}` : `${m} min`; };
 function viewHomeCard() {
   const rows = homeItems().map(name => {
-    const t = homeOn(name), full = t.length >= HOME_MAX, wait = t.length === 1 ? t[0].t + HOME_GAP - Date.now() : 0;
-    const dots = [...Array(HOME_MAX)].map((_, k) => `<i class="${t[k] ? 'on' : ''}"></i>`).join('');
+    const t = homeOn(name), full = t.length >= homeMax(name), wait = homeMax(name) > 1 && t.length === 1 ? t[0].t + HOME_GAP - Date.now() : 0;
+    const dots = [...Array(homeMax(name))].map((_, k) => `<i class="${t[k] ? 'on' : ''}"></i>`).join('');
     const act = full ? `<button class="small hmdone" aria-label="Desfer l'última" onclick="homeUndo('${name}')">${ic('check')}</button>`
       : `<button class="small ${wait > 0 ? '' : 'primary'}" style="flex:none" onclick="homeTap('${name}')">${EX_PRESETS[name] ? ic('play') + 'Timer' : ic('check') + 'Fet'}</button>`;
-    return `<li class="hmrow"><span class="hmdots" aria-label="${t.length} de ${HOME_MAX}">${dots}</span>
+    if (name === 'Multipack') {
+      return `<li class="hmrow"><span class="hmdots" aria-label="${t.length} de ${homeMax(name)}">${dots}</span><span style="flex:1;min-width:0"><b>${exLabel(name)}</b><small class="muted exttot">Core · Cames · Braços · Estiraments</small></span>${full ? `<button class="small hmdone" aria-label="Desfer l'última" onclick="homeUndo('Multipack')">${ic('check')}</button>` : `<button class="small primary" style="flex:none" onclick="startMultipack()">${ic('play')}Començar</button>`}</li>`;
+    }
+    return `<li class="hmrow"><span class="hmdots" aria-label="${t.length} de ${homeMax(name)}">${dots}</span>
       <span style="flex:1;min-width:0"><b>${exLabel(name)}</b>${wait > 0 ? `<small class="muted exttot">2a d'aquí ${fmtWait(wait)}</small>` : EX_PRESETS[name] ? `<small class="muted exttot">${itvPresetLabel(EX_PRESETS[name])}</small>` : ''}</span>${act}</li>`;
   }).join('');
-  return `<div class="card" id="homecard"><div class="cardhead"><h2>A casa</h2><span class="tag">${ic('home')}2 cops al dia</span></div><ul class="list">${rows}</ul></div>`;
+  return `<div class="card" id="homecard"><div class="cardhead"><h2>A casa</h2><span class="tag">${ic('home')}Hangboard 2 cops</span></div><ul class="list">${rows}</ul></div>`;
 }
 // Avís quan ja toca la segona vegada (si els recordatoris estan activats i l'app és oberta)
 function homeRemind() {
   if (!rem().on) return;
-  homeLog().filter(h => h.date === today() && !h.n && homeOn(h.name).length === 1 && Date.now() >= h.t + HOME_GAP).forEach(h => {
+  homeLog().filter(h => h.date === today() && !h.n && h.name === HANGBOARD_EX && homeOn(h.name).length === 1 && Date.now() >= h.t + HOME_GAP).forEach(h => {
     if (notifyNow('Toca la 2a d\'avui', h.name)) { h.n = 1; save(); }
   });
 }
