@@ -1445,3 +1445,12 @@ body.almon { overflow: hidden; }
 .almsw i::after { content: ''; position: absolute; left: 3px; top: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; transition: transform .25s; }
 .almsw input:checked + i { background: var(--accent); }
 .almsw input:checked + i::after { transform: translateX(18px); }
+
+/* Començar: escalada o a casa */
+.startask h2 { margin-bottom: 2px; }
+.tiles.big button { padding: 22px 8px 18px; gap: 10px; color: var(--text); border-radius: 16px; transition: transform .15s, border-color .2s; }
+.tiles.big button .ic { width: 34px; height: 34px; color: var(--accent-soft); }
+.tiles.big button span { font-size: 13px; }
+.tiles.big button:active { transform: scale(.97); border-color: var(--accent); }
+#homecard.flash { animation: hcflash 1.2s ease-out; }
+@keyframes hcflash { 0%, 40% { box-shadow: 0 0 0 2px #3fd1a4, 0 0 24px rgba(63, 209, 164, .45); } 100% { box-shadow: none; } }

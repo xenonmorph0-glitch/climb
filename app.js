@@ -182,6 +182,7 @@ function go(t) {
   if (!same && !matchMedia('(prefers-reduced-motion: reduce)').matches) leaveGhost(dir);
   tab = t; planOff = {}; pd = null; profEdit = false; if (t !== 'history') calOpen = null;
   if (t !== 'timer' && !itvRun) hgView = false;
+  if (t !== 'session') startAsk = false;
   // El temporitzador no té botó propi (s'hi arriba des de la sessió): la barra manté "Sessió" il·luminada
   const navT = t === 'timer' ? 'session' : t;
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === navT));
@@ -367,7 +368,27 @@ const warmSteps = steps => `<ul class="wsteps">${steps.map(s => `<li${s.img ? ' 
 let picking = false;
 // Iniciar sessió: primer es mostra l'escalfament
 // Començar és un sol toc: la sessió arrenca de seguida; l'escalfament guiat és opcional des de dins
-function startSession() { beginSession(); }
+// Si avui el pla té entreno a casa, primer pregunta què vols fer: sessió d'escalada o entreno a casa
+let startAsk = false;
+function startSession() {
+  if (S.active) return go('session');
+  if (planDay((new Date().getDay() + 6) % 7).some(isHomeEx)) { startAsk = true; go('session'); scrollTo(0, 0); return; }
+  beginSession();
+}
+function chooseStart(k) {
+  startAsk = false;
+  if (k === 'climb') return beginSession();
+  // A casa: si només en queda un per fer i té timer (l'hangboard), comença directament; si no, es mostra la llista de casa
+  const left = homeItems().filter(n => homeOn(n).length < HOME_MAX);
+  if (left.length === 1 && EX_PRESETS[left[0]]) return startHomeTimer(left[0]);
+  render();
+  const h = document.getElementById('homecard'); if (h) { h.scrollIntoView({ behavior: 'smooth', block: 'start' }); h.classList.remove('flash'); void h.offsetWidth; h.classList.add('flash'); }
+}
+function viewStartAsk() {
+  return `<div class="card startask"><h2>Què fas avui?</h2>
+    <div class="tiles two big"><button onclick="chooseStart('climb')">${ic('via')}<span>Escalada</span></button><button onclick="chooseStart('home')">${ic('home')}<span>A casa</span></button></div>
+    <button class="small" style="width:100%;margin-top:10px" onclick="startAsk=false;render()">Cancel·lar</button></div>`;
+}
 function openWarmup() { picking = true; wzStart(); render(); scrollTo(0, 0); }
 function warmupBack() { wzStop(); picking = false; render(); }
 // Escalfament guiat: cada exercici comença sol (3 s de preparació), va fent les sèries i passa al següent.
@@ -746,6 +767,7 @@ function sessMusc(a) {
 function viewSession() {
   const a = S.active;
   if (picking) return viewWarmups();
+  if (!a && startAsk) return viewStartAsk() + viewHomeCard() + viewSessionIdle();
   if (!a) return `<div class="card"><button class="primary" style="width:100%" onclick="startSession()">${ic('play')}Començar sessió</button>${pastAsk ? '' : viewPastAsk()}</div>${pastAsk ? viewPastAsk() : ''}${viewHomeCard()}${viewSessionIdle()}`;
   const pick = a.pick || (a.pick = { color: 'Verd', level: 'fàcil' });
   return `
@@ -866,18 +888,18 @@ function addClimb() {
 // Mostra els exercicis que has posat al pla per avui, o els del proper dia que en tingui.
 // Els exercicis d'escalada del pla surten a la sessió d'escalada; la resta, al gym.
 const isClimbEx = name => PLAN_CATALOG['Escalada'].includes(name);
-function gymRoutine() {
-  const today = (new Date().getDay() + 6) % 7;
-  for (let k = 0; k < 7; k++) {
-    const d = (today + k) % 7, items = planDay(d).filter(n => !isClimbEx(n) && !isHomeEx(n));
-    if (items.length) return { day: d, isToday: k === 0, items: items.map(name => ({ name })) };
-  }
-  return null;
+// Exercicis de gym del dia de la sessió (només d'aquell dia: si no en té, no se n'agafen d'un altre dia)
+function gymRoutine(a = S.active) {
+  const d = ((a && a.date ? new Date(a.date + 'T00:00:00') : new Date()).getDay() + 6) % 7;
+  const items = planDay(d).filter(n => !isClimbEx(n) && !isHomeEx(n));
+  return items.length ? { day: d, isToday: true, items: items.map(name => ({ name })) } : null;
 }
-function climbToday() { return planDay((new Date().getDay() + 6) % 7).filter(isClimbEx); }
+function climbToday() { const a = S.active; return planDay(((a && a.date ? new Date(a.date + "T00:00:00") : new Date()).getDay() + 6) % 7).filter(isClimbEx); }
 function viewGym(a) {
-  const r = gymRoutine();
-  if (!r) return `<div class="card"><h2>${TYPES[a.type] || 'Gym'}</h2><button class="small" onclick="go('plan')">+ Afegir al pla</button></div>`;
+  // A casa: els exercicis de casa d'avui (2 cops al dia), els mateixos que la targeta «A casa»
+  if (a.type === 'casa' && !a.past) return viewHomeCard();
+  const r = gymRoutine(a);
+  if (!r) return `<div class="card"><h2>${TYPES[a.type] || 'Gym'}</h2><p class="muted" style="margin:0 0 12px">Aquest dia no tens gym al pla</p><button class="small" onclick="go('plan')">+ Afegir al pla</button></div>`;
   const done = a.gymDone || {}, load = a.gymLoad || {};
   return `<div class="card">
     <h2>${DAY_NAMES[r.day]}</h2>
@@ -1060,6 +1082,7 @@ function viewCalendar() {
     <div class="cal-head"><button class="small" aria-label="Mes anterior" onclick="calMove(-1)">${ic('left')}</button><b>${MONTHS[m]} ${y}</b><button class="small" aria-label="Mes següent" onclick="calMove(1)">${ic('right')}</button></div>
     <div class="cal">${['Dl', 'Dt', 'Dc', 'Dj', 'Dv', 'Ds', 'Dg'].map(n => `<small>${n}</small>`).join('')}${cells.join('')}</div>
     <p class="muted cal-key"><span class="k done"></span> entrenat <span class="k plan"></span> planificat</p>
+    ${S.active ? '' : `<button class="small pastbtn" onclick="pastAsk=true;go('session');scrollTo(0,0)">${ic('back')}Afegir una sessió d'un altre dia</button>`}
   </div>`;
 }
 // Progressió: millor via encadenada i % de flash, per setmanes (últimes 8)
@@ -1283,7 +1306,7 @@ function viewHomeCard() {
     return `<li class="hmrow"><span class="hmdots" aria-label="${t.length} de ${HOME_MAX}">${dots}</span>
       <span style="flex:1;min-width:0"><b>${exLabel(name)}</b>${wait > 0 ? `<small class="muted exttot">2a d'aquí ${fmtWait(wait)}</small>` : EX_PRESETS[name] ? `<small class="muted exttot">${itvPresetLabel(EX_PRESETS[name])}</small>` : ''}</span>${act}</li>`;
   }).join('');
-  return `<div class="card"><div class="cardhead"><h2>A casa</h2><span class="tag">${ic('home')}2 cops al dia</span></div><ul class="list">${rows}</ul></div>`;
+  return `<div class="card" id="homecard"><div class="cardhead"><h2>A casa</h2><span class="tag">${ic('home')}2 cops al dia</span></div><ul class="list">${rows}</ul></div>`;
 }
 // Avís quan ja toca la segona vegada (si els recordatoris estan activats i l'app és oberta)
 function homeRemind() {
