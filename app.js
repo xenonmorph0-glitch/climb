@@ -3,7 +3,7 @@
 const COLORS = { Verd: '#3fa34d', Blau: '#2f6fd6', Lila: '#8e55c9', 'Marró': '#8a5a35', Vermell: '#d63a3a', Blanc: '#f2f2f2' };
 const LEVELS = ['fàcil', 'difícil'];
 const GRADES = Object.keys(COLORS).flatMap(c => LEVELS.map(l => `${c} ${l}`));
-const TYPES = { escalada: 'Escalada', gym: 'Gym', casa: 'A casa' };
+const TYPES = { escalada: 'Escalada', gym: 'Gym', casa: 'A casa', correr: 'Córrer' };
 const dot = g => `<span class="dot" style="background:${COLORS[g.split(' ')[0]] || '#888'}"></span>`;
 const RESULTS = { flash: 'Flash', semiflash: 'Semiflash', noflash: 'No flash' };
 const STYLES = { bloc: 'Bloc', autos: 'Autos' };
@@ -94,7 +94,12 @@ const MUSC_CAT = { 'Dits i antebraços': { dits: 1 }, 'Esquena': { esquena: 1, b
 const MUSC_HOME = { 'Estiraments 10 min': { cames: .3, espatlles: .3, core: .2, dits: .2 }, 'Foam roller 10 min': { cames: .5, esquena: .5 }, "Estiraments d'avantbraços": { dits: 1 }, 'Mobilitat de canells': { dits: 1 }, 'Passejar 30 min': { cames: 1 }, 'Multipack': { core: 1, cames: 1, bracos: 1, antag: 1, espatlles: .6 }, 'Hangboard a casa': { dits: 1 }, 'Dominades a la barra de casa': { esquena: 1, bracos: .5 }, 'Flexions a casa': { antag: 1, bracos: .3 },
   'Fons a la cadira': { bracos: 1, antag: .4 }, 'Esquats a casa': { cames: 1 }, 'Circuit de core a casa': { core: 1 },
   'Mobilitat a casa': { espatlles: .5, cames: .3 }, 'Estiraments a casa': { espatlles: .3, dits: .2, cames: .2 } };
+// Exercicis que compta el rellotge: categoria de Garmin → nom de l'exercici a l'app (els que no hi són, amb els seus músculs a WG_MUSC)
+const WG_EX = { 0: 'Press banca', 1: 'Elevacions de bessons', 3: 'Caminar amb pes', 4: 'Llenyataire', 5: 'Abdominals', 6: 'Abdominals', 7: 'Curl de bíceps amb manuelles', 8: 'Pes mort', 9: 'Obertures de pit', 10: 'Pont de glutis', 11: 'Mobilitat de malucs', 12: 'Balanceig de maluc', 13: 'Hiperextensions', 14: 'Elevacions laterals', 15: 'Curl de cames', 16: 'Elevacions de cames estirat', 17: 'Zancades', 18: 'Halterofília', 19: 'Planxa', 20: 'Salts', 21: 'Dominades', 22: 'Flexions', 23: 'Remada amb manuelles', 24: "Press d'espatlles amb manuelles", 25: 'Rotació externa amb goma', 26: "Encongiments d'espatlles", 27: 'Abdominals', 28: 'Esquats', 29: 'Cos sencer', 30: 'Extensions de tríceps amb goma' };
+const WG_MUSC = { 'Caminar amb pes': { dits: 1, core: .6, cames: .4 }, 'Llenyataire': { core: 1 }, 'Pes mort': { cames: 1, esquena: .6, core: .4, dits: .3 }, 'Obertures de pit': { antag: 1 }, 'Balanceig de maluc': { cames: 1, core: .5 }, 'Hiperextensions': { core: 1, cames: .5 }, 'Elevacions laterals': { espatlles: 1 },
+  'Curl de cames': { cames: 1 }, 'Halterofília': { cames: 1, espatlles: .6, esquena: .5 }, 'Salts': { cames: 1 }, "Encongiments d'espatlles": { esquena: 1 }, 'Cos sencer': { cames: 1, core: .7, espatlles: .6, esquena: .6, antag: .5, bracos: .5 }, 'Sèries del rellotge': { esquena: 1, bracos: .7, core: .7, antag: .7, cames: .7, espatlles: .6 } };
 function muscOf(name) {
+  if (WG_MUSC[name]) return WG_MUSC[name];
   if (MUSC_HOME[name]) return MUSC_HOME[name];
   if (PLAN_CATALOG['Escalada'].includes(name)) return MUSC_CLIMB;
   for (const [c, m] of Object.entries(MUSC_CAT)) if (Array.isArray(PLAN_CATALOG[c]) && PLAN_CATALOG[c].includes(name)) return m;
@@ -133,7 +138,7 @@ const actSum = list => {
 };
 const fmtMin = m => m >= 60 ? `${Math.floor(m / 60)}<small> h </small>${m % 60 ? pad2(Math.round(m % 60)) : ''}` : `${Math.round(m)}<small> min</small>`;
 const trend = (a, b) => !b || Math.abs(Math.round((a - b) / b * 100)) < 1 ? '' : `<em class="tr ${a > b ? 'up' : 'dn'}">${a > b ? '▲' : '▼'} ${Math.abs(Math.round((a - b) / b * 100))} %</em>`;
-const ACT_COL = { escalada: 'var(--accent-soft)', gym: '#f2c14e', casa: '#3fd1a4' };
+const ACT_COL = { escalada: 'var(--accent-soft)', gym: '#f2c14e', casa: '#3fd1a4', correr: '#5aa9ff' };
 // Barres de músculs: cada grup amb la seva part de la càrrega (els que no has tocat queden apagats)
 function muscBars(ms) {
   const mx = Math.max(1, ...Object.values(ms)), tot = Object.values(ms).reduce((a, b) => a + b, 0) || 1;
@@ -222,6 +227,7 @@ function banner() {
     const a = S.active;
     label = a ? (TYPES[a.type] || 'Escalada') : 'Avui';
     if (!a) big = picking ? 'Escalfament' : 'Sessió';
+    else if (a.type === 'correr') big = `${((a.garmin || {}).km || 0).toFixed(1).replace('.', ',')} km`;
     else if (a.type !== 'escalada') { const n = (a.exercises || []).length; big = `${n} ${n === 1 ? 'exercici' : 'exercicis'}`; }
     else { const n = a.climbs.length; big = `${n} ${n === 1 ? 'via' : 'vies'}`; }
   } else if (tab === 'history') {
@@ -300,6 +306,7 @@ function render() {
 }
 
 // Un exercici del pla ja està fet avui? (a casa: apuntat; escalada: hi ha sessió d'escalada; gym: surt en una sessió d'avui)
+function dtiName(b) { const p = b.closest('.hday').querySelector('.dtn'), on = p.textContent !== b.dataset.n; p.textContent = on ? b.dataset.n : ''; b.parentNode.querySelectorAll('button').forEach(x => x.classList.toggle('on', on && x === b)); }
 function doneToday(name) {
   if (isHomeEx(name)) return homeOn(name).length > 0;
   const ss = S.sessions.filter(s => s.date === today());
@@ -325,7 +332,7 @@ function viewHome() {
   const bi = GRADES.indexOf(m.best);
   const loadColor ={ ok: 'var(--ok)', warn: 'var(--warn)', bad: 'var(--bad)' }[cls] || 'var(--muted)';
   return `
-  <div class="hero">
+  ${testHome()}<div class="hero">
     <span class="vert" aria-hidden="true"></span>${eyeSvg()}
     <div class="date">${S.profile.name ? `${esc(S.profile.name)} · ` : ''}${dt}</div>
     <div class="big">${S.active ? 'Sessió en curs' : !items.length ? 'Dia de descans' : left ? 'Avui toca' : 'Fet per avui'}</div>
@@ -333,13 +340,12 @@ function viewHome() {
     <span class="hanko" aria-hidden="true">${ic('eye')}</span>
     ${S.active ? `<button class="start" onclick="go('session')">Continuar sessió ${arrow}</button>` : `<button class="start" onclick="startSession()">Començar sessió ${arrow}</button>`}
   </div>
-  ${testHome()}${viewDeload()}
+  ${viewDeload()}
   <div class="card day hday ${items.length ? '' : 'rest'}"><img class="lily" src="lliri.png" alt="" aria-hidden="true">
     <h2><span class="wd" aria-hidden="true">${new Date().getDate()}</span>${DAY_NAMES[todayIdx]}</h2>
     ${items.length ? (() => {
-      const li = arr => `<ul>${arr.map(i => `<li class="${doneToday(i) ? 'ok' : ''}">${doneToday(i) ? ic('check') : ''}${injRisk(i) ? warnI() : ''}${esc(i)}</li>`).join('')}</ul>`;
-      const main = items.filter(i => !isHomeEx(i)), home = items.filter(isHomeEx);
-      return (main.length ? (home.length ? '<p class="sect">Entreno diari</p>' : '') + li(main) : '') + (home.length ? `<p class="sect home${main.length ? '' : ' solo'}">${ic('home')}Entreno a casa</p>${li(home)}` : '');
+      // Imatges en lloc de la llista de noms; en tocar-ne una, en surt el nom
+      return `<div class="dti">${items.map(i => `<button class="${doneToday(i) ? 'ok' : ''}" aria-label="${esc(i)}${doneToday(i) ? ', fet' : ''}" data-n="${esc(i)}" onclick="dtiName(this)">${EXIMG[i] ? exIcon(i) : ic(isHomeEx(i) ? 'home' : isClimbEx(i) ? 'bloc' : 'star')}${doneToday(i) ? ic('check') : injRisk(i) ? warnI() : ''}</button>`).join('')}</div><p class="dtn" aria-live="polite"></p>`;
     })() : `<button class="small" onclick="go('plan')">+ Afegir al pla</button>`}
   </div>
   ${viewFocus()}
@@ -812,7 +818,7 @@ function viewSession() {
   const pick = a.pick || (a.pick = { color: 'Verd', level: 'fàcil' });
   return run + `
   <div class="card">
-    <div class="seg stabs">${Object.entries(TYPES).filter(([t]) => t !== 'casa' || a.type === 'casa').map(([t, n]) => `<button class="${a.type === t ? 'on' : ''}" aria-pressed="${a.type === t}" onclick="setType('${t}')">${n}${a.past ? '' : `<small data-clk="${t}">00:00</small>`}</button>`).join('')}</div>
+    <div class="seg stabs">${Object.entries(TYPES).filter(([t]) => (t !== 'casa' && t !== 'correr') || a.type === t).map(([t, n]) => `<button class="${a.type === t ? 'on' : ''}" aria-pressed="${a.type === t}" onclick="setType('${t}')">${n}${a.past ? '' : `<small data-clk="${t}">00:00</small>`}</button>`).join('')}</div>
     ${sessMusc(a)}
     ${a.past ? `<p class="pasth">${ic('back')}<b>${dayLong(a.date)}</b></p><label>Durada (min)</label><input type="number" min="1" inputmode="numeric" value="${a.dur}" onchange="S.active.dur=Math.max(1,+this.value||1);save()">` : `${Array.isArray(a.warmup) ? `<p class="wudone">${ic('check')}Escalfament fet</p>` : `<button class="small wubtn" onclick="openWarmup()">${ic('play')}Escalfament guiat <small>opcional · 5 min</small></button>`}
     <div class="timer" id="clock">00:00</div>
@@ -847,6 +853,7 @@ const FEEL = ['Fatal', 'Fluix', 'Normal', 'Bé', 'Genial'], SLEEP = ['Gens', 'Po
 const FOCUS = { forca: 'Força', resistencia: 'Resistència', tecnica: 'Tècnica', projecte: 'Projecte', volum: 'Volum', suau: 'Suau' };
 const PAIN_Z = { dits: 'Dits', colzes: 'Colzes', espatlles: 'Espatlles', canells: 'Canells', esquena: 'Esquena', genolls: 'Genolls' }, PAIN_L = { 3: 'una mica', 6: 'força' };
 function finOpen() { const a = S.active; a.fin = true; a.endAt = a.past ? 0 : a.watch ? a.endAt : Date.now(); discardAsk = false; save(); render(); scrollTo(0, 0); }
+function finDur(m) { const a = S.active; if (m > 0 && m <= 1440) { a.endAt = a.start + Math.round(m) * 60000; save(); } render(); }
 function finBack() { const a = S.active; delete a.fin; if (!a.watch) delete a.endAt; save(); render(); scrollTo(0, 0); }
 function finSet(k, v) { const a = S.active; a[k] = a[k] === v ? undefined : v; save(); render(); }
 function finTog(k, v) { const a = S.active, l = a[k] || (a[k] = []), i = l.indexOf(v); if (i < 0) l.push(v); else l.splice(i, 1); save(); render(); }
@@ -856,7 +863,8 @@ function viewFinish(a) {
   const chip = (on, click, t) => `<button class="chip${on ? ' on' : ''}" aria-pressed="${!!on}" onclick="${click}">${t}</button>`;
   const slp = (recs().find(r => r.date === today()) || {}).sleep;
   const sp = a.past || a.watch ? null : sessSplit(a, a.endAt);
-  return `<div class="card fin"><h2>Com ha anat?</h2>${sp ? `<p class="muted" style="margin:0 0 10px">${splitTxt(sp)}</p>` : ''}
+  return `${a.garmin ? `<div class="card fin wgd"><h2>Del rellotge</h2>${wgStats(a.garmin, Math.round((a.endAt - a.start) / 60000))}
+    <label for="findur">Durada (min)</label><input id="findur" type="number" min="1" max="1440" inputmode="numeric" value="${Math.round((a.endAt - a.start) / 60000)}" onchange="finDur(+this.value)"></div>` : ''}<div class="card fin"><h2>Com ha anat?</h2>${sp ? `<p class="muted" style="margin:0 0 10px">${splitTxt(sp)}</p>` : ''}
     ${five(FEEL, a.feel, v => `finSet('feel',${v})`)}
     <label>Esforç</label>${scale('rpe', a.rpe)}
     <label>Fatiga</label>${scale('fatigue', a.fatigue)}
@@ -870,7 +878,7 @@ function viewFinish(a) {
     <label>Dolor</label>
     <div class="chips">${Object.entries(PAIN_Z).map(([k, n]) => { const v = (a.pain || {})[k]; return `<button class="chip${v ? v > 3 ? ' on hurt' : ' on some' : ''}" aria-pressed="${!!v}" onclick="finPain('${k}')">${n}${v ? ` · ${PAIN_L[v]}` : ''}</button>`; }).join('')}</div>
     ${a.past ? '' : `<label>Com has dormit?</label>${five(SLEEP, slp, v => `setRec('sleep',${v})`)}`}
-    <p class="row" style="margin-top:16px"><button onclick="finBack()">Tornar</button><button class="primary" onclick="finishSession()">Desar sessió</button></p>
+    <p class="row" style="margin-top:16px">${a.watch && a.type !== 'escalada' ? '<button onclick="cancelSession()">Descartar</button>' : '<button onclick="finBack()">Tornar</button>'}<button class="primary" onclick="finishSession()">Desar sessió</button></p>
   </div>`;
 }
 // Escala de 10 punts seleccionables (esforç / fatiga)
@@ -1104,7 +1112,7 @@ function viewEffort() {
   return `<div class="card"><h2>Esforç per setmana</h2>
     <div class="ebars" role="img" aria-label="Esforç de les últimes 8 setmanes">${bars}</div>
     <div class="wkl"><span>fa 8 setmanes</span><span>ara</span></div>
-    <div class="elg">${Object.keys(TYPES).map(t => `<span><i style="background:${ACT_COL[t]}"></i>${TYPES[t]}</span>`).join('')}</div>
+    <div class="elg">${Object.keys(TYPES).filter(t => weeks.some(w => w[t])).map(t => `<span><i style="background:${ACT_COL[t]}"></i>${TYPES[t]}</span>`).join('')}</div>
     <h2 style="margin-top:18px">Músculs · 30 dies</h2>${muscBars(m30)}</div>`;
 }
 // Últimes sessions: un toc obre el dia. Es veu el tipus, el temps, l'esforç i els músculs principals
@@ -1157,7 +1165,7 @@ function viewCharts() {
   const B = chBuckets(), all = acts(0, B.R * 2).map(a => ({ ...a, g: ago(a.date) })), A = all.filter(a => a.g < B.R), Q = all.filter(a => a.g >= B.R);
   const seg = `<div class="seg chrange">${[[30, '30 dies'], [91, '3 mesos'], [366, '1 any']].map(([v, n]) => `<button class="${chR === v ? 'on' : ''}" aria-pressed="${chR === v}" onclick="chR=${v};render()">${n}</button>`).join('')}</div>`;
   if (!A.length) return seg + `<div class="card"><div class="empty">${eyeSvg()}Encara no hi ha entrenaments</div></div>` + viewProgress();
-  return chYear() + seg + chEvo(A, Q, B) + chAcum(A, Q, B) + chHeat() + chCard('Mapa del cos', bodyMap(A)) + chRadar(A, Q) + chMuscRows(A, B) + chDonut(A) + chWeekday(A, B) + chIntens(A) + chBalance() + chScatter(A) + chHr() + chFeel() + chFocus(B) + chFatigue() + chPain(B) + chSleep() + chHome(B) + chReps() + chTests() + chRecords() + viewProgress();
+  return chYear() + seg + chEvo(A, Q, B) + chAcum(A, Q, B) + chHeat() + chCard('Mapa del cos', bodyMap(A)) + chRadar(A, Q) + chMuscRows(A, B) + chDonut(A) + chWeekday(A, B) + chIntens(A) + chBalance() + chScatter(A) + chHr() + chWatch(B) + chFeel() + chFocus(B) + chFatigue() + chPain(B) + chSleep() + chHome(B) + chReps() + chTests() + chRecords() + viewProgress();
 }
 // 1. Evolució: esforç, temps, entrenos (apilats per activitat) o intensitat
 function chEvo(A, Q, B) {
@@ -2401,7 +2409,7 @@ function viewTestCard() {
     <div class="tset"><label for="tday">Comença el dia</label><select id="tday" onchange="S.testDay=+this.value;save();testSync();render()">${[...Array(26)].map((_, i) => `<option ${i + 1 === S.testDay ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></div>
     <div class="padd"><button aria-pressed="${ok}" onclick="testNotifTog()">${ok ? ic('check') + 'Avís activat' : 'Avisa\'m'}</button><button onclick="testIcs()">Al calendari</button></div></div>`;
 }
-const testHome = () => testDue() ? `<div class="card thome"><span><b>Test mensual</b><small>${testLeft()}</small></span><button class="primary" onclick="openTest()">Fer-lo</button></div>` : '';
+const testHome = () => testDue() ? `<div class="card thome"><b>Test mensual</b><p>${testLeft()}</p><div class="thi" aria-hidden="true">${TESTS.map(t => `<img src="exercicis/${t.img}" alt="">`).join('')}</div><button onclick="openTest()">Fer el test ${ic('next')}</button></div>` : '';
 // Avisos: amb l'app oberta, un per dia; amb l'app tancada, el navegador desperta sw.js de tant en tant (només Android amb l'app instal·lada)
 async function testNotifTog() {
   if (S.testNotif && notifSupported() && Notification.permission === 'granted') { S.testNotif = false; save(); testSync(); return render(); }
@@ -3135,7 +3143,7 @@ function fitRead(v, p, f, le) {
 function fitParse(buf) {
   const v = new DataView(buf);
   if (buf.byteLength < 14 || v.getUint32(8, true) !== 0x5449462E) throw new Error('No és un fitxer FIT');
-  const hs = v.getUint8(0), end = Math.min(buf.byteLength - 2, hs + v.getUint32(4, true)), defs = {}, out = { sessions: [], hr: [], splits: [] };
+  const hs = v.getUint8(0), end = Math.min(buf.byteLength - 2, hs + v.getUint32(4, true)), defs = {}, out = { sessions: [], hr: [], splits: [], sets: [], hm: null };
   let pos = hs;
   while (pos < end) {
     const h = v.getUint8(pos++);
@@ -3156,25 +3164,52 @@ function fitParse(buf) {
     for (const f of def.fields) { msg[f.num] = fitRead(v, pos, f, def.le); pos += f.size; }
     pos += def.devSize;
     if (def.gnum === 18) out.sessions.push(msg);
-    else if (def.gnum === 312 && msg[0] === 9 && (msg[70] != null || msg[71] != null)) out.splits.push([msg[70] ?? -1, msg[71] !== 2]);   // via: grau i si s'ha completat (2 = intent)
+    else if (def.gnum === 312 && msg[0] === 9 && (msg[70] != null || msg[71] != null)) {   // via: grau, si s'ha completat (2 = intent), inici i segons
+      const sec = msg[1] != null ? msg[1] / 1000 : msg[27] != null && msg[9] != null ? msg[27] - msg[9] : 0;
+      out.splits.push({ c: msg[70] ?? -1, ok: msg[71] !== 2, t: msg[9] ?? null, sec: sec > 0 && sec < 7200 ? Math.round(sec) : 0 });
+    } else if (def.gnum === 225 && (msg[5] === 1 || (msg[5] == null && msg[3]))) out.sets.push({ cat: msg[7], reps: msg[3] || 0, kg: msg[4] ? msg[4] / 16 : 0, sec: (msg[0] || 0) / 1000 });   // sèrie de gym
+    else if ((def.gnum === 7 && msg[1] > 120 && msg[1] < 230) || (def.gnum === 216 && msg[11] > 120 && msg[11] < 230)) out.hm = def.gnum === 7 ? msg[1] : out.hm || msg[11];   // pols màxim posat al rellotge
     else if (def.gnum === 20 && msg[3] != null && msg[253] != null) out.hr.push([msg[253], msg[3]]);
   }
   return out;
 }
 // Una sessió de l'app a partir d'una sessió del FIT. Esport 31 = escalada, 28 = alpinisme; subesport 68 = escalada interior, 69 = bloc.
 // Els camps de les vies (missatge 312) no són a la documentació de Garmin: surten del que ha trobat la comunitat
+// Tipus d'activitat: esport 1 = córrer; 10 o subesport 20 = força (gym). La resta no compta sola
+const fitType = s => isClimbFit(s) ? 'escalada' : s[5] === 1 ? 'correr' : s[5] === 10 || s[6] === 20 ? 'gym' : null;
+const hrTop = () => Math.max(190, ...S.sessions.map(s => (s.garmin || {}).max || 0));
+// Minuts a cada zona de pols: fins al 60 % del màxim, 60-70, 70-80, 80-90 i més de 90
+function hrZones(pts, top) {
+  const z = [0, 0, 0, 0, 0]; pts.forEach(([t, h], i) => { const d = i + 1 < pts.length ? Math.min(60, pts[i + 1][0] - t) : 0, p = h / top; z[p < .6 ? 0 : p < .7 ? 1 : p < .8 ? 2 : p < .9 ? 3 : 4] += Math.max(0, d) / 60; });
+  return z.map(x => +x.toFixed(1));
+}
+// Esforç proposat (1-10): el més alt entre el pols mitjà respecte del màxim i el «Training Effect» del rellotge (0-5)
+const autoRpe = g => { const v = Math.max(g.avg ? 2 + (g.avg / (g.hm || hrTop()) - .5) * 17.5 : 0, (g.te || 0) * 2, (g.ante || 0) * 2); return v ? Math.max(1, Math.min(10, Math.round(v))) : 5; };
+// Les sèries seguides o repetides del mateix exercici s'ajunten: sèries × repeticions de mitjana i el pes més alt
+function wgSets(sets) {
+  const by = {}; sets.forEach(x => { const n = WG_EX[x.cat] || 'Sèries del rellotge'; (by[n] = by[n] || []).push(x); });
+  return Object.entries(by).map(([name, l]) => { const kg = Math.max(...l.map(x => x.kg)), rp = Math.round(l.reduce((a, x) => a + x.reps, 0) / l.length); return { name, load: Math.round(kg * 2) / 2, ...(rp ? { sets: l.length, reps: rp } : {}) }; });
+}
 const isClimbFit = s => s[5] === 31 || s[5] === 28 || s[6] === 68 || s[6] === 69;
 function fitSessions(buf) {
-  const { sessions, hr, splits } = fitParse(buf);
+  const { sessions, hr, splits, sets, hm } = fitParse(buf);
   return sessions.map(s => {
     const t0 = s[2] != null ? s[2] : s[253]; if (t0 == null) return null;
-    const secs = (s[7] != null ? s[7] : s[8] || 0) / 1000, mins = Math.max(1, Math.round(secs / 60));
-    const pts = hr.filter(([t]) => t >= t0 && t <= t0 + secs), B = Math.min(60, pts.length), hrs = [];
+    // Durada = temps de cronòmetre (sense les pauses), com la que ensenya Garmin; el total amb pauses només serveix per situar el pols
+    const all = (s[7] != null ? s[7] : s[8] || 0) / 1000, secs = s[8] ? s[8] / 1000 : all, type = fitType(s), inS = t => t == null || (t >= t0 - 5 && t <= t0 + all + 5);
+    const pts = hr.filter(([t]) => t >= t0 && t <= t0 + all), B = Math.min(60, pts.length), hrs = [];
     for (let i = 0; i < B; i++) { const sl = pts.slice(Math.floor(i * pts.length / B), Math.floor((i + 1) * pts.length / B)); hrs.push(Math.round(sl.reduce((a, p) => a + p[1], 0) / sl.length)); }
+    const g = { avg: s[16] || null, max: s[17] || null, kcal: s[11] || null, hrs, v: 2 };
+    if (hm) g.hm = hm; if (s[24]) g.te = s[24] / 10; if (s[137]) g.ante = s[137] / 10;
+    if (pts.length > 1) g.z = hrZones(pts, hm || Math.max(hrTop(), g.max || 0));
+    const routes = type !== 'escalada' ? [] : splits.filter(x => inS(x.t)).map(x => { const h = x.t != null && x.sec ? pts.filter(([t]) => t >= x.t && t <= x.t + x.sec).map(p => p[1]) : []; return { ...x, style: s[6] === 68 ? 'autos' : 'bloc', hr: h.length ? Math.max(...h) : 0 }; });
+    const act = routes.reduce((a, x) => a + x.sec, 0); if (act && act <= secs) g.act = act;
+    let exercises = [];
+    if (type === 'gym' && sets.length) { exercises = wgSets(sets); g.sets = sets.length; g.reps = sets.reduce((a, x) => a + x.reps, 0); const kg = sets.reduce((a, x) => a + x.reps * x.kg, 0); if (kg) g.kg = Math.round(kg); const w = sets.reduce((a, x) => a + x.sec, 0); if (w && w <= secs) g.act = Math.round(w); }
+    if (type === 'correr') { exercises = [{ name: 'Correr', load: 0 }]; if (s[9]) { g.km = +(s[9] / 1e5).toFixed(2); g.pace = Math.round(secs / (s[9] / 1e5)); } if (s[22]) g.up = s[22]; }
     return {
       id: Date.now() + Math.floor(Math.random() * 1e6), fitId: t0, date: ymd(new Date((t0 + FIT_EPOCH) * 1000)),
-      type: isClimbFit(s) ? 'escalada' : 'gym', routes: isClimbFit(s) ? splits.map(x => [...x, s[6] === 68 ? 'autos' : 'bloc']) : [], climbs: [], exercises: [], duration: mins, rpe: 5, fatigue: 5,
-      garmin: { avg: s[16] || null, max: s[17] || null, kcal: s[11] || null, hrs }
+      type: type || 'gym', auto: !!type, dur0: Math.max(1, Math.round(all / 60)), routes, climbs: [], exercises, duration: Math.max(1, Math.round(secs / 60)), rpe: autoRpe(g), fatigue: 5, garmin: g
     };
   }).filter(Boolean);
 }
@@ -3199,9 +3234,13 @@ async function unzipFit(buf) {
   return out;
 }
 let impMsg = '', impQ = null;   // impQ: sessions llegides que esperen saber quin color és cada grau del rellotge
-// Grau del rellotge: el número intern de Garmin (-1 = sense grau). No se sap quin número és cada V, així que s'ensenya a quines vies surt, en l'ordre que les has fet
-const wgVies = (l, c) => { if (l.length > 1) { const n = l.reduce((a, s) => a + s.routes.filter(x => x[0] === c).length, 0); return `${n} ${n === 1 ? 'via' : 'vies'}`; }
-  const v = []; l[0].routes.forEach((x, i) => { if (x[0] === c) v.push(i + 1); }); return `${v.length === 1 ? 'Via' : 'Vies'} ${v.join(', ')}`; };
+// Grau del rellotge: Garmin en desa un número intern (-1 = sense grau). S.wv recorda quin V és cada número; amb dos que quadrin, la resta es dedueix sola
+const V_COL = ['Verd', 'Verd', 'Verd', 'Blau', 'Lila', 'Marró', 'Vermell', 'Blanc'];   // V0-V2 verd … V7 o més blanc
+const vGrade = v => `${V_COL[Math.min(7, v)]} ${v > 7 ? 'difícil' : 'fàcil'}`;
+const wvOff = () => { const o = [...new Set(Object.entries(S.wv || {}).filter(([c]) => +c >= 0).map(([c, v]) => c - v))]; return { o, sure: o.length === 1 && Object.keys(S.wv).length > 1 }; };
+const wvOf = c => { const m = S.wv || {}; if (m[c] != null) return m[c]; const { o, sure } = wvOff(); return c >= 0 && sure ? Math.max(0, c - o[0]) : null; };
+const wgVies = (l, c) => { if (l.length > 1) { const n = l.reduce((a, s) => a + s.routes.filter(x => x.c === c).length, 0); return `${n} ${n === 1 ? 'via' : 'vies'}`; }
+  const v = []; l[0].routes.forEach((x, i) => { if (x.c === c) v.push(i + 1); }); return `${v.length === 1 ? 'Via' : 'Vies'} ${v.join(', ')}`; };
 async function importFit(files) {
   let dup = 0, bad = 0; const l = [];
   for (const f of files) {
@@ -3209,41 +3248,60 @@ async function importFit(files) {
       const buf = await f.arrayBuffer(), isZip = new Uint8Array(buf, 0, 2).join() === '80,75';
       for (const b of isZip ? await unzipFit(buf) : [buf])
         for (const s of fitSessions(b)) {
-          if ([...S.sessions, ...l, S.active || {}].some(x => x.fitId === s.fitId)) dup++; else l.push(s);
+          if (S.active && S.active.fitId === s.fitId || l.some(x => x.fitId === s.fitId) || S.sessions.some(x => x.fitId === s.fitId && (x.garmin || {}).v)) dup++; else l.push(s);
         }
     } catch { bad++; }
   }
-  impTake(l, dup, bad);
+  if (l.length) impTake(l, dup, bad); else { impMsg = [dup ? `${dup} ja hi eren` : '', bad ? `${bad} ${bad === 1 ? 'fitxer no vàlid' : 'fitxers no vàlids'}` : ''].filter(Boolean).join(' · ') || 'Cap sessió nova'; render(); }
 }
 // Sessions llegides d'un fitxer o d'intervals.icu: si hi ha graus nous, primer demana quin color són
 function impTake(l, dup = 0, bad = 0) {
   impMsg = [dup ? `${dup} ja hi eren` : '', bad ? `${bad} ${bad === 1 ? 'fitxer no vàlid' : 'fitxers no vàlids'}` : ''].filter(Boolean).join(' · ');
-  impQ = l; const seen = S.wg || {}, codes = [...new Set(l.flatMap(s => s.routes.map(x => x[0])))].sort((x, y) => x - y);
-  if (!codes.some(c => !seen[c])) return impSave();
-  gSheet(`<div class="gbox wgb"><h2>Quin color és?</h2><p class="muted">Del més fàcil al més difícil</p>${codes.map(c => `<label class="wgr"><b>${wgVies(l, c)}</b><select id="wg-${c}">${GRADES.map((g, i) => `<option ${g === (seen[c] || GRADES[Math.max(0, Math.min(GRADES.length - 1, c - codes.find(x => x >= 0)))]) ? 'selected' : ''}>${g}</option>`).join('')}</select></label>`).join('')}
+  impQ = l; const codes = [...new Set(l.flatMap(s => s.routes.map(x => x.c)))].sort((x, y) => x - y), ask = codes.filter(c => wvOf(c) == null);
+  if (!ask.length) return impSave();
+  const { o } = wvOff(), base = o.length ? o[0] : (ask.find(c => c >= 0) ?? 2) - 2;
+  gSheet(`<div class="gbox wgb"><h2>Quin V era?</h2>${ask.map(c => { const d = Math.max(0, Math.min(12, c < 0 ? 2 : c - base)); return `<label class="wgr"><b>${wgVies(l, c)}</b><select id="wg-${c}" data-c="${c}" onchange="wgShift(this)">${[...Array(13)].map((_, v) => `<option value="${v}" ${v === d ? 'selected' : ''}>V${v} · ${V_COL[Math.min(7, v)]}</option>`).join('')}</select></label>`; }).join('')}
     <button class="primary" onclick="impGrades()">Importar</button></div>`);
 }
+// En corregir un grau, els de sota s'ajusten igual (els números de Garmin van seguits)
+function wgShift(el) { const l = [...document.querySelectorAll('.wgr select')]; if (+el.dataset.c < 0) return; l.slice(l.indexOf(el) + 1).forEach(s => { s.value = Math.max(0, Math.min(12, +el.value + (s.dataset.c - el.dataset.c))); }); }
 function impGrades() {
-  S.wg = S.wg || {}; document.querySelectorAll('.wgr select').forEach(e => S.wg[e.id.slice(3)] = e.value);
+  S.wv = S.wv || {}; delete S.wg; document.querySelectorAll('.wgr select').forEach(e => S.wv[e.dataset.c] = +e.value);
   gClose(); impSave();
 }
+const wgStart = s => (s.fitId + FIT_EPOCH) * 1000;
+// Una sessió ja apuntada al mòbil que coincideix en hora i tipus amb la del rellotge: s'hi afegeixen les dades en lloc de duplicar-la
+function wgTwin(s) {
+  const b0 = wgStart(s), b1 = b0 + s.duration * 6e4;
+  return S.sessions.find(x => !x.fitId && (x.type === s.type || (x.split || {})[s.type]) && x.id > 1e12 && ymd(new Date(x.id)) === x.date && Math.min(b1, x.id + x.duration * 6e4) - Math.max(b0, x.id) > Math.min(s.duration, x.duration) * 3e4);
+}
 function impSave() {
-  const l = impQ || []; impQ = null; icuSeen(l.map(s => s.icu)); l.forEach(s => delete s.icu);
-  l.forEach(s => {   // els intents fallits just abans de completar el mateix grau fan que no sigui flash
+  const q = impQ || []; impQ = null; icuSeen(q.map(s => s.icu));
+  let l = [], more = 0;
+  q.forEach(s => {   // els intents fallits just abans de completar el mateix grau fan que no sigui flash
     let miss = 0, last = null, tries = 0;
-    s.routes.forEach(([c, ok, style]) => { if (c !== last) miss = 0; last = c;
-      if (!ok) { miss++; tries++; return; }
-      s.climbs.push({ grade: S.wg[c], style, result: miss ? 'noflash' : 'flash', first: false }); miss = 0; last = null; });
-    if (tries) s.garmin.tries = tries; delete s.routes;
+    s.routes.forEach(x => { if (x.c !== last) miss = 0; last = x.c;
+      if (!x.ok) { miss++; tries++; return; }
+      const v = wvOf(x.c); s.climbs.push({ grade: vGrade(v ?? 0), v: v ?? 0, style: x.style, result: miss ? 'noflash' : 'flash', first: false, ...(x.sec ? { sec: x.sec } : {}), ...(x.hr ? { hr: x.hr } : {}) }); miss = 0; last = null; });
+    if (tries) s.garmin.tries = tries;
+    const old = S.sessions.find(x => x.fitId === s.fitId), t = old || wgTwin(s);
+    if (t) {
+      more++; t.garmin = s.garmin; t.fitId = s.fitId;
+      if (old ? t.duration === s.dur0 : !t.split) t.duration = s.duration;
+      if (s.climbs.length && (!(t.climbs || []).length || (old && t.climbs.length === s.climbs.length))) t.climbs = s.climbs;
+      if (!(t.exercises || []).length) t.exercises = s.exercises;
+    } else l.push(s);
+    ['routes', 'icu', 'auto', 'dur0'].forEach(k => delete s[k]);
   });
+  if (S.wv) delete S.wv[-1];
   const s = l[0];
-  if (l.length === 1 && s.type === 'escalada' && !S.active) {   // una sola sessió d'escalada: s'obre la pantalla d'acabar per revisar-la
-    const st = (s.fitId + FIT_EPOCH) * 1000;
-    S.active = { id: s.id, fitId: s.fitId, date: s.date, start: st, endAt: st + s.duration * 60000, last: Date.now(), watch: true, fin: true, type: 'escalada', climbs: s.climbs, exercises: [], warmup: null, garmin: s.garmin };
+  if (l.length === 1 && !S.active) {   // una sola sessió nova: s'obre la pantalla d'acabar per revisar-la
+    const st = wgStart(s);
+    S.active = { id: s.id, fitId: s.fitId, date: s.date, start: st, endAt: st + s.duration * 60000, last: Date.now(), watch: true, fin: true, type: s.type, climbs: s.climbs, exercises: s.exercises, warmup: null, rpe: s.rpe, garmin: s.garmin };
     impMsg = ''; save(); go('session'); return;
   }
   S.sessions.push(...l); S.sessions.sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : y.id - x.id)); save();
-  impMsg = [`${l.length} ${l.length === 1 ? 'sessió importada' : 'sessions importades'}`, impMsg].filter(Boolean).join(' · ');
+  impMsg = [l.length || !more ? `${l.length} ${l.length === 1 ? 'sessió importada' : 'sessions importades'}` : '', more ? `${more} ${more === 1 ? 'sessió posada' : 'sessions posades'} al dia` : '', impMsg].filter(Boolean).join(' · ');
   render(); toast(impMsg);
 }
 // ---------- Garmin automàtic: intervals.icu rep les activitats del Garmin i Climb les hi agafa en obrir-se ----------
@@ -3262,14 +3320,15 @@ async function icuConnect() {
   const key = $('icukey').value.trim(); if (!key || icuBusy) return;
   if (!/^[\x21-\x7e]+$/.test(key)) { icuMsg = 'La clau no és vàlida'; render(); return; }
   icuBusy = true; icuMsg = 'Connectant…'; render();
-  try { await icuGet(key, `athlete/0/activities?oldest=${today()}&newest=${today()}`); localStorage.setItem(ICU_KEY, JSON.stringify({ key, from: today(), seen: [] })); icuMsg = ''; }
+  try { await icuGet(key, `athlete/0/activities?oldest=${today()}&newest=${today()}`); localStorage.setItem(ICU_KEY, JSON.stringify({ key, from: today(), seen: [], v: 2 })); icuMsg = ''; }
   catch (e) { icuMsg = icuErr(e); }
   icuBusy = false; render(); if (icu()) icuSync(true);
 }
 function icuOff() { localStorage.removeItem(ICU_KEY); icuMsg = ''; render(); }
 const icuFree = () => !(S.active || almS || itvRun || mp || wz || document.body.classList.contains('gopen'));
 async function icuSync(manual) {
-  const c = icu(); if (!c || icuBusy || !icuFree() || (!manual && Date.now() - icuT < 5 * 60e3)) return;
+  const c = icu(); if (!c || icuBusy || !icuFree() || (!manual && Date.now() - icuT < 5 * 60e3) || !navigator.onLine) return;
+  if (c.v !== 2) { c.old = c.seen; c.seen = []; c.v = 2; localStorage.setItem(ICU_KEY, JSON.stringify(c)); }   // versió nova: es tornen a llegir per corregir durades i afegir gym i córrer
   icuBusy = true; icuT = Date.now(); if (manual) { icuMsg = 'Mirant…'; render(); }
   const l = []; let err = '';
   try {
@@ -3282,13 +3341,14 @@ async function icuSync(manual) {
       let ss = [];
       try {
         if (new Uint8Array(buf, 0, 2).join() === '31,139') buf = await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
-        ss = fitSessions(buf).filter(s => s.type === 'escalada' && ![...S.sessions, ...l].some(y => y.fitId === s.fitId));   // només l'escalada
+        ss = fitSessions(buf).filter(s => s.auto && !l.some(y => y.fitId === s.fitId));   // escalada, gym i córrer
+        ss = ss.filter(s => { const o = S.sessions.find(y => y.fitId === s.fitId); return o ? !(o.garmin || {}).v : !(s.type === 'escalada' && (c.old || []).includes(x.id)); });   // les ja llegides amb totes les dades, o descartades, no tornen
       } catch { /* fitxer il·legible: no es torna a provar */ }
       if (ss.length) ss.forEach(s => { s.icu = x.id; l.push(s); }); else icuSeen([x.id]);
     }
   } catch (e) { err = icuErr(e); }
-  icuBusy = false; icuMsg = err || (manual && !l.length ? 'Cap escalada nova' : '');
-  if (l.length && icu() && icuFree()) impTake(l); else if (manual || tab === 'profile') render();
+  icuBusy = false; icuMsg = err || (manual && !l.length ? 'Cap sessió nova' : '');
+  if (l.length && icu() && icuFree()) impTake(l); else if (l.length) icuT = 0; else if (manual || tab === 'profile') render();
 }
 function setSessRpe(i, n) { S.sessions[i].rpe = n; save(); render(); }
 function viewGarmin() {
@@ -3305,15 +3365,39 @@ function viewGarmin() {
   </div>`;
 }
 // Fila de dades de Garmin a l'historial: pulsacions, calories, gràfica i esforç editable
-function garminRow(s, i) {
-  const g = s.garmin, h = g.hrs || [];
+const fmtPace = p => `${Math.floor(p / 60)}:${pad2(Math.round(p % 60))}`, fmtSec = s => s >= 60 ? `${Math.floor(s / 60)}:${pad2(Math.round(s % 60))}` : `${Math.round(s)} s`;
+const Z_COL = COS_C.map(c => `rgb(${c})`);
+// Resum de les dades del rellotge: xifres segons el tipus, zones de pols i la corba del pols
+function wgStats(g, min) {
+  const st = [], add = (v, n) => st.push(`<div class="stat"><b>${v}</b><span>${n}</span></div>`), h = g.hrs || [];
+  if (g.km) add(`${String(g.km.toFixed(1)).replace('.', ',')}<small> km</small>`, 'distància'); if (g.pace) add(fmtPace(g.pace), 'min/km'); if (g.up) add(`${g.up}<small> m</small>`, 'desnivell');
+  if (g.act) { const m = Math.max(1, Math.round(g.act / 60)); add(chMin(m), 'actiu'); add(chMin(Math.max(0, min - m)), 'descans'); add(`${Math.min(100, Math.round(g.act / 60 / min * 100))}<small> %</small>`, 'del temps'); }
+  if (g.sets) add(g.sets, 'sèries'); if (g.reps) add(g.reps, 'repeticions'); if (g.kg) add(`${g.kg}<small> kg</small>`, 'pes mogut');
+  if (g.avg) add(g.avg, 'pols mitjà'); if (g.max) add(g.max, 'pols màxim'); if (g.kcal) add(g.kcal, 'kcal'); if (g.tries) add(g.tries, g.tries === 1 ? 'intent' : 'intents');
   let spark = '';
-  if (h.length > 1) {
-    const lo = Math.min(...h), hi = Math.max(...h), vr = hi - lo || 1;
-    spark = `<svg class="hrchart" viewBox="0 0 300 46" preserveAspectRatio="none" role="img" aria-label="Pulsacions durant la sessió"><polyline points="${h.map((x, k) => `${(k / (h.length - 1) * 300).toFixed(1)},${(42 - (x - lo) / vr * 38).toFixed(1)}`).join(' ')}" fill="none" stroke="var(--accent-soft)" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;
-  }
-  return `<p style="margin:0"><span class="tag">Garmin</span> ${g.avg ? `<span class="tag warn">♥ ${g.avg}${g.max ? ` / ${g.max}` : ''}</span> ` : ''}${g.kcal ? `<span class="tag">${g.kcal} kcal</span> ` : ''}${g.tries ? `<span class="tag">${g.tries} ${g.tries === 1 ? 'intent' : 'intents'}</span>` : ''}</p>${spark}
+  if (h.length > 1) { const lo = Math.min(...h), hi = Math.max(...h), vr = hi - lo || 1;
+    spark = `<svg class="hrchart" viewBox="0 0 300 46" preserveAspectRatio="none" role="img" aria-label="Pulsacions durant la sessió"><polyline points="${h.map((x, k) => `${(k / (h.length - 1) * 300).toFixed(1)},${(42 - (x - lo) / vr * 38).toFixed(1)}`).join(' ')}" fill="none" stroke="var(--accent-soft)" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`; }
+  const zt = (g.z || []).reduce((a, b) => a + b, 0);
+  return `${st.length ? `<div class="stats wgst">${st.join('')}</div>` : ''}${spark}${zt ? `<div class="wgz" role="img" aria-label="Zones de pols: ${g.z.map((x, i) => `zona ${i + 1}, ${Math.round(x)} min`).join('; ')}">${g.z.map((x, i) => x ? `<i style="flex:${x};background:${Z_COL[i]}"></i>` : '').join('')}</div><div class="wkl"><span>pols suau</span><span>pols fort</span></div>` : ''}`;
+}
+function garminRow(s, i) {
+  return `${wgStats(s.garmin, s.duration)}
     <label style="margin-top:8px">Esforç</label>${slider('rpe-' + i, s.rpe || 5, `S.sessions[${i}].rpe=+this.value;save()`, 'render()')}`;
+}
+// Gràfiques del rellotge
+const wgIn = (B, f) => S.sessions.filter(s => { const g = ago(s.date); return s.garmin && g >= 0 && g < B.R && f(s); });
+const wgCols = (title, l, v, tip, read, col) => l.length ? chCard(title, chCols(l.slice(0, 14).reverse().map(v), l.slice(0, 14).reverse().map(s => +s.date.slice(8)), l.slice(0, 14).reverse().map(s => `${chDay(s.date)}: ${tip(s)}`), () => col), read) : '';
+function chWatch(B) {
+  const sum = (l, f) => l.reduce((a, s) => a + (f(s) || 0), 0), row = (c, n, w, t) => `<div class="chrow chh" style="--mc:${c}"><b>${n}</b><span><u style="width:${w}%"></u></span><em>${t}</em></div>`;
+  const z = [0, 0, 0, 0, 0]; wgIn(B, s => s.garmin.z).forEach(s => s.garmin.z.forEach((x, i) => z[i] += x)); const zt = z.reduce((a, b) => a + b, 0), zm = Math.max(...z);
+  const cl = wgIn(B, s => s.type === 'escalada' && s.garmin.act), run = wgIn(B, s => s.garmin.km), gy = wgIn(B, s => s.type === 'gym' && s.garmin.reps), kg = gy.filter(s => s.garmin.kg);
+  const by = {}; wgIn(B, () => true).forEach(s => (s.climbs || []).forEach(c => { if (c.sec) { const k = c.grade.split(' ')[0]; (by[k] = by[k] || []).push(c); } }));
+  const ks = Object.keys(COLORS).filter(k => by[k]), av = (l, k) => { const v = l.filter(x => x[k]); return v.length ? v.reduce((a, x) => a + x[k], 0) / v.length : 0; }, sm = Math.max(1, ...ks.map(k => av(by[k], 'sec')));
+  return (zt ? chCard('Zones de pols', `<div class="mbars">${['Molt suau', 'Suau', 'Mitjana', 'Forta', 'Màxima'].map((n, i) => row(Z_COL[i], n, z[i] / zm * 100, chMin(z[i]))).join('')}</div>`, `Fort o més: ${Math.round((z[3] + z[4]) / zt * 100)} % del temps`) : '')
+    + wgCols('Temps escalant', cl, s => Math.round(s.garmin.act / 60 * 10) / 10, s => `${chMin(Math.round(s.garmin.act / 60))} escalant de ${chMin(s.duration)}`, cl.length ? `Escales el ${Math.round(sum(cl, s => s.garmin.act / 60) / sum(cl, s => s.duration) * 100)} % del temps` : '', 'var(--accent-soft)')
+    + (ks.length ? chCard('Temps i pols per color', `<div class="mbars wgc">${ks.map(k => row(COLORS[k], k, av(by[k], 'sec') / sm * 100, `${fmtSec(av(by[k], 'sec'))}${av(by[k], 'hr') ? ` · ♥ ${Math.round(av(by[k], 'hr'))}` : ''}`)).join('')}</div>`, 'Mitjana de cada via feta') : '')
+    + wgCols('Córrer', run, s => s.garmin.km, s => `${String(s.garmin.km).replace('.', ',')} km${s.garmin.pace ? ` a ${fmtPace(s.garmin.pace)} min/km` : ''}`, run.length ? `${sum(run, s => s.garmin.km).toFixed(1).replace('.', ',')} km · ${fmtPace(sum(run, s => s.duration * 60) / sum(run, s => s.garmin.km))} min/km de mitjana` : '', ACT_COL.correr)
+    + (kg.length ? wgCols('Pes mogut al gym', kg, s => s.garmin.kg, s => `${s.garmin.kg} kg en ${s.garmin.sets} sèries`, `Total: ${sum(kg, s => s.garmin.kg)} kg`, ACT_COL.gym) : wgCols('Repeticions al gym', gy, s => s.garmin.reps, s => `${s.garmin.reps} en ${s.garmin.sets} sèries`, `Total: ${sum(gy, s => s.garmin.reps)}`, ACT_COL.gym));
 }
 
 // ---------- Força de dits: test de suspensió màxima (llast afegit, kg) ----------
@@ -3416,6 +3500,7 @@ idleCheck(); dailyCopy(); watchIn();
 if (!S.testDay) { S.testDay = Math.min(26, new Date().getDate()); save(); }
 go(S.active ? 'session' : 'home');
 setInterval(() => { remindCheck(); homeRemind(); testRemind(); }, 30000); remindCheck(); testRemind(); testSync();
-setTimeout(icuSync, 2500); document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(icuSync, 2500); });
+// Cerca en obrir l'app o tornar-hi; si en aquell moment no toca (sessió en marxa, alarma, un full obert), ho torna a provar al cap de pocs segons
+icuSync(); document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (Date.now() - icuT > 20e3) icuT = 0; icuSync(); } }); setInterval(() => { if (!document.hidden) icuSync(); }, 4000);
 setTimeout(sumCheck, 1500);   // deixa temps a l'alarma: si està sonant, el resum espera
 document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(sumCheck, 1500); });
