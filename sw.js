@@ -1,5 +1,5 @@
 // publica.ps1 canvia aquest número en publicar
-const CACHE = 'climb-202612220934';
+const CACHE = 'climb-202612222315';
 // Les imatges i les llibreries QR es conserven entre versions
 const IMG_CACHE = 'climb-img-1';
 
@@ -9,7 +9,7 @@ const FILES = [
   './ma.png', './sol.png', './muntanya.png', './lliri.png', './torii.png', './nuvol.png', './columna.png',
   './escalfament/dits.png', './escalfament/banda.png', './escalfament/penjada.png', './escalfament/regleta.png', './escalfament/avantbracos.png',
   './art/lluna.png', './art/puny.png', './art/meditacio.png', './art/mans-roca.png', './art/catedral.png', './art/espina.png',
-  './art/eclipsi.png', './art/forat.png', './art/mussol.png', './art/mans-pinca.png', './art/gacha.png',
+  './art/eclipsi.png', './art/forat.png', './art/mussol.png', './art/mans-pinca.png', './art/gacha.png', './art/cos.png',
   './exercicis/4x4.png', './exercicis/abdominals.png', './exercicis/autos.png', './exercicis/bloc-limit.png', './exercicis/campus.png',
   './exercicis/curl-biceps.png', './exercicis/curl-canell-invers.png', './exercicis/curl-canell.png', './exercicis/curl-goma.png',
   './exercicis/curl-martell.png', './exercicis/dits-5x10.png', './exercicis/dominades-excentriques.png', './exercicis/dominades-llast.png',
@@ -143,3 +143,15 @@ self.addEventListener('fetch', e => {
     (request.destination === 'image' || url.pathname.endsWith('.png'));
   e.respondWith(isImage ? image(e, key) : shell(e, key));
 });
+
+// Avís del test mensual amb l'app tancada. El navegador decideix quan desperta això (Android, app instal·lada)
+self.addEventListener('periodicsync', e => { if (e.tag === 'test') e.waitUntil(testNotice()); });
+async function testNotice() {
+  const cache = await caches.open(IMG_CACHE), r = await cache.match('./_avis.json');
+  if (!r) return;
+  const a = await r.json(), n = new Date(), p = v => String(v).padStart(2, '0');
+  const day = `${n.getFullYear()}-${p(n.getMonth() + 1)}-${p(n.getDate())}`;
+  if (!a.on || day < a.from || day > a.to || a.last === day || n.getHours() < 9) return;
+  await self.registration.showNotification('Test mensual', { body: 'Ja toca fer-lo', icon: './icon-192.png', tag: 'test' });
+  await cache.put('./_avis.json', new Response(JSON.stringify({ ...a, last: day })));
+}

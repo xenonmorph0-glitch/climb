@@ -78,7 +78,7 @@ const ART = {
     + '<circle cx="88" cy="62" r="13"/><circle cx="148" cy="38" r="9" style="fill:var(--accent)"/>'
     + '<circle cx="56" cy="50" r="5"/><circle cx="108" cy="182" r="5"/><circle cx="82" cy="184" r="5"/></g>',};
 const artSvg = k => `<svg class="eye art" viewBox="0 0 200 200" aria-hidden="true" fill="currentColor">${ART[k]}</svg>`;
-const BANNER_SEAL = { session: '山', history: '印', plan: '日', profile: '手' };
+const BANNER_SEAL = { session: 'mtn', history: 'bars', plan: 'cal', profile: 'user' }   // icona del segell de cada capçalera;
 
 // ---------- Mètriques ----------
 // Càrrega de sessió = minuts × esforç percebut (sRPE)
@@ -86,8 +86,8 @@ const loadOf = s => (s.duration || 0) * (s.rpe || 0);
 
 // ---------- Enfoc: esforç, músculs treballats i tipus d'activitat (la millora personal, més que les vies) ----------
 // 7 grups musculars de l'escalada (clau, nom, kanji, color)
-const MUSC = [['dits', 'Dits', '指', '#ef5a3c'], ['esquena', 'Esquena', '背', '#f2c14e'], ['bracos', 'Braços', '腕', '#e8913c'], ['core', 'Core', '芯', '#3fd1a4'],
-  ['cames', 'Cames', '脚', '#5aa9ff'], ['espatlles', 'Espatlles', '肩', '#a46ad6'], ['antag', 'Antagonistes', '反', '#ff7eb6']];
+const MUSC = [['dits', 'Dits', '#ef5a3c'], ['esquena', 'Esquena', '#f2c14e'], ['bracos', 'Braços', '#e8913c'], ['core', 'Core', '#3fd1a4'],
+  ['cames', 'Cames', '#5aa9ff'], ['espatlles', 'Espatlles', '#a46ad6'], ['antag', 'Antagonistes', '#ff7eb6']];
 const MUSC_CLIMB = { dits: 1, esquena: .8, bracos: .5, core: .5, espatlles: .4, cames: .3 };
 const MUSC_CAT = { 'Dits i antebraços': { dits: 1 }, 'Esquena': { esquena: 1, bracos: .4 }, 'Braços': { bracos: 1 }, 'Core': { core: 1 },
   'Cames i malucs': { cames: 1 }, 'Espatlles i estabilitzadors': { espatlles: 1 }, 'Antagonistes': { antag: 1, espatlles: .3 } };
@@ -112,15 +112,17 @@ const HOME_MIN = 10, HOME_RPE = 6, HOME_RPE_BY = { 'Hangboard a casa': 7, 'Domin
 const ago = d => { const n = new Date(); return Math.round((new Date(n.getFullYear(), n.getMonth(), n.getDate()) - new Date(d + 'T00:00:00')) / 864e5); };
 function acts(from, to) {
   const inR = d => { const x = ago(d); return x >= from && x < to; }, out = [];
-  S.sessions.filter(s => inR(s.date)).forEach(s => {
-    const L = loadOf(s), parts = (s.exercises || []).map(e => muscOf(e.name)).filter(Boolean);
-    if (s.type === 'escalada' || (s.climbs || []).length) parts.unshift(MUSC_CLIMB);
+  // Una sessió amb escalada i gym compta com dues activitats, cada una amb els seus minuts
+  S.sessions.filter(s => inR(s.date)).flatMap(s => !s.split ? [s] : Object.entries(s.split).map(([type, duration]) => ({ ...s, type, duration, climbs: type === 'escalada' ? s.climbs : [], exercises: type === 'gym' || !s.split.gym ? s.exercises : [] }))).forEach(s => {
+    const L = loadOf(s), ex = (s.exercises || []).filter(e => muscOf(e.name)), parts = ex.map(e => muscOf(e.name)), names = ex.map(e => e.name);
+    if (s.type === 'escalada' || (s.climbs || []).length) { parts.unshift(MUSC_CLIMB); names.unshift(''); }
     if ((s.tired || []).length) parts.push(Object.fromEntries(s.tired.map(k => [k, 1])));   // els músculs que has marcat com a cansats pesen més
-    out.push({ type: TYPES[s.type] ? s.type : 'escalada', date: s.date, min: s.duration || 0, rpe: s.rpe || 0, load: L, m: parts.length ? spread(parts, L) : {} });
+    out.push({ type: TYPES[s.type] ? s.type : 'escalada', date: s.date, min: s.duration || 0, rpe: s.rpe || 0, load: L, m: parts.length ? spread(parts, L) : {}, x: parts.reduce((r, p, i) => fine(spread([p], L / parts.length), names[i], r), {}) });
   });
   (S.homeLog || []).filter(h => inR(h.date)).forEach(h => {
     const mn = h.min || HOME_MIN, rp = h.rpe || HOME_RPE_BY[h.name] || HOME_RPE, L = mn * rp, p = h.g ? MUSC_MP[h.g] : muscOf(h.name);
-    out.push({ type: 'casa', date: h.date, min: mn, rpe: rp, load: L, m: p ? spread([p], L) : {} });
+    out.push({ type: 'casa', date: h.date, min: mn, rpe: rp, load: L, m: p ? spread([p], L) : {},
+      x: h.g || h.name === 'Multipack' ? Object.fromEntries(Object.entries(fineMp()).map(([k, v]) => [k, v * L])) : p ? fine(spread([p], L), h.name) : {} });
   });
   return out;
 }
@@ -135,8 +137,8 @@ const ACT_COL = { escalada: 'var(--accent-soft)', gym: '#f2c14e', casa: '#3fd1a4
 // Barres de músculs: cada grup amb la seva part de la càrrega (els que no has tocat queden apagats)
 function muscBars(ms) {
   const mx = Math.max(1, ...Object.values(ms)), tot = Object.values(ms).reduce((a, b) => a + b, 0) || 1;
-  return `<div class="mbars">${MUSC.map(([k, n, kj, c]) => { const v = ms[k] || 0;
-    return `<div class="mb ${v ? '' : 'off'}" style="--mc:${c}"><i lang="ja">${kj}</i><span>${n}</span><b><u style="width:${(v / mx * 100).toFixed(1)}%"></u></b><em>${v ? Math.round(v / tot * 100) + '%' : '—'}</em></div>`; }).join('')}</div>`;
+  return `<div class="mbars">${MUSC.map(([k, n, c]) => { const v = ms[k] || 0;
+    return `<div class="mb ${v ? '' : 'off'}" style="--mc:${c}"><i></i><span>${n}</span><b><u style="width:${(v / mx * 100).toFixed(1)}%"></u></b><em>${v ? Math.round(v / tot * 100) + '%' : '—'}</em></div>`; }).join('')}</div>`;
 }
 const actChips = list => {
   const by = {}; list.forEach(a => { (by[a.type] = by[a.type] || { n: 0, min: 0 }); by[a.type].n++; by[a.type].min += a.min; });
@@ -146,13 +148,13 @@ const actChips = list => {
 function viewFocus() {
   const a = acts(0, 7), p = acts(7, 14), c = actSum(a), q = actSum(p);
   if (!a.length && !p.length) return `<div class="card focus"><h2>Aquesta setmana</h2><div class="empty">${eyeSvg()}Encara no hi ha entrenaments</div></div>`;
-  return `<div class="card focus"><div class="cardhead"><h2>Últims 7 dies</h2><span class="gkan" lang="ja" aria-hidden="true">鍛</span></div>
+  return `<div class="card focus"><div class="cardhead"><h2>Últims 7 dies</h2></div>
     <div class="stats tot">
       <div class="stat"><b>${Math.round(c.load)}</b><span>esforç</span>${trend(c.load, q.load)}</div>
       <div class="stat"><b>${fmtMin(c.min)}</b><span>temps</span>${trend(c.min, q.min)}</div>
       <div class="stat"><b>${c.rpe ? c.rpe.toFixed(1) : '—'}<small>/10</small></b><span>intensitat</span>${trend(c.rpe, q.rpe)}</div></div>
     ${a.length ? `<div class="achips">${actChips(a)}</div>` : ''}
-    ${muscBars(muscSum(a))}</div>`;
+    ${a.length ? bodyMap(a) : ''}</div>`;
 }
 // Dies amb algun entrenament (sessió o a casa)
 const trainedDates = () => new Set([...S.sessions, ...(S.homeLog || [])].map(x => x.date));
@@ -210,7 +212,6 @@ function go(t) {
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === navT));
   { const bs = [...document.querySelectorAll('#tabs button')]; $('tabs').style.setProperty('--k', bs.findIndex(b => b.dataset.tab === navT)); }
   $('title').textContent = { home: 'Inici', session: 'Sessió', timer: 'Temporitzador', history: 'Historial', plan: 'Pla d\'entrenament', profile: 'Perfil' }[t];
-  $('jp').textContent = { home: '今日', session: '登る', timer: '時', history: '記録', plan: '計画', profile: '身体' }[t];
   render();
   if (!same) animateIn(dir);
 }
@@ -219,33 +220,33 @@ function banner() {
   let k, label, big, sub = '', subHtml = '';
   if (tab === 'session') {
     const a = S.active;
-    k = '登る'; label = a ? (TYPES[a.type] || 'Escalada') : 'Avui';
+    label = a ? (TYPES[a.type] || 'Escalada') : 'Avui';
     if (!a) big = picking ? 'Escalfament' : 'Sessió';
     else if (a.type !== 'escalada') { const n = (a.exercises || []).length; big = `${n} ${n === 1 ? 'exercici' : 'exercicis'}`; }
     else { const n = a.climbs.length; big = `${n} ${n === 1 ? 'via' : 'vies'}`; }
   } else if (tab === 'history') {
-    const all = acts(0, 1e6), n = all.length; k = '記録'; label = 'Total'; big = `${n} ${n === 1 ? 'entreno' : 'entrenos'}`; sub = n ? `${Math.round(actSum(all).min / 60)} h entrenades` : '';
+    const all = acts(0, 1e6), n = all.length; label = 'Total'; big = `${n} ${n === 1 ? 'entreno' : 'entrenos'}`; sub = n ? `${Math.round(actSum(all).min / 60)} h entrenades` : '';
     if (calOpen) { const d = new Date(calOpen + 'T00:00:00'); label = 'Dia'; big = `${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3).toLowerCase()}`; sub = `${d.getFullYear()}`; }
   } else if (tab === 'plan') {
     const st = streakStats(), n = DAY_NAMES.reduce((a, _, i) => a + planDay(i).length, 0);
-    k = '計画'; label = 'Setmana'; big = `${st.planned}/7 dies`; sub = n ? `${n} exercicis` : '';
+    label = 'Setmana'; big = `${st.planned}/7 dies`; sub = n ? `${n} exercicis` : '';
   } else if (tab === 'profile') {
     const pr = S.profile, n = pr.since ? new Date().getFullYear() - +pr.since : 0;
-    k = '身体'; label = gName() ? `${orbHtml(gs().eq, 20, 'live')}<span class="oname">${esc(gName())}</span>` : pr.maxGrade; big = pr.name || 'El teu nom';
+    label = gName() ? `${orbHtml(gs().eq, 20, 'live')}<span class="oname">${esc(gName())}</span>` : pr.maxGrade; big = pr.name || 'El teu nom';
     // Més dibuix que text: icona de l'objectiu, barretes dels dies i el color del nivell
     subHtml = `<div class="pbadges" aria-label="${esc({ bloc: 'Bloc', via: 'Via', mix: 'Mixt' }[pr.goal] || '')}, ${pr.days} dies per setmana">
-      <div class="pb"><i class="pf-dot" style="--c:${COLORS[(pr.maxGrade || '').split(' ')[0]] || '#888'}"></i><small lang="ja">級</small></div>
-      <div class="pb">${ic(pr.goal)}<small lang="ja">的</small></div>
-      <div class="pb"><span class="pf-days">${[...Array(7)].map((_, i) => `<i class="${i < pr.days ? 'on' : ''}"></i>`).join('')}</span><small lang="ja">週</small></div>
-      ${n > 0 ? `<div class="pb"><b>${n}</b><small lang="ja">年</small></div>` : ''}</div>`;
+      <div class="pb"><i class="pf-dot" style="--c:${COLORS[(pr.maxGrade || '').split(' ')[0]] || '#888'}"></i><small>nivell</small></div>
+      <div class="pb">${ic(pr.goal)}<small>estil</small></div>
+      <div class="pb"><span class="pf-days">${[...Array(7)].map((_, i) => `<i class="${i < pr.days ? 'on' : ''}"></i>`).join('')}</span><small>dies</small></div>
+      ${n > 0 ? `<div class="pb"><b>${n}</b><small>${n === 1 ? 'any' : 'anys'}</small></div>` : ''}</div>`;
   } else return '';
-  return `<div class="hero banner b-${tab}"><span class="vert" lang="ja">${k}</span>${tab === 'profile' ? `<div class="scene" aria-hidden="true"><svg class="ring" viewBox="0 0 200 200">${RING}</svg><img class="handimg" src="ma.png" alt=""></div>`
+  return `<div class="hero banner b-${tab}"><span class="vert" aria-hidden="true"></span>${tab === 'profile' ? `<div class="scene" aria-hidden="true"><svg class="ring" viewBox="0 0 200 200">${RING}</svg><img class="handimg" src="ma.png" alt=""></div>`
       : tab === 'session' && !S.active && picking ? `<div class="scene" aria-hidden="true"><svg class="ring" viewBox="0 0 200 200">${RING}</svg><img class="fist" src="art/puny.png" alt=""></div>`
       : tab === 'session' ? `<div class="scene" aria-hidden="true"><svg class="ring" viewBox="0 0 200 200">${RING}</svg><img class="sun" src="sol.png" alt=""><img class="mtn" src="muntanya.png" alt=""></div>`
       : tab === 'history' ? `<div class="scene" aria-hidden="true"><svg class="ring" viewBox="0 0 200 200">${RING}</svg><img class="cloud" src="nuvol.png" alt=""><img class="column" src="columna.png" alt=""></div>`
       : tab === 'plan' ? `<div class="scene" aria-hidden="true"><svg class="ring" viewBox="0 0 200 200">${RING}</svg><img class="torii" src="torii.png" alt=""></div>`
       : artSvg(tab)}
-    <div class="date">${label}</div><div class="big">${esc(big)}</div>${sub ? `<p class="sub">${esc(sub)}</p>` : ''}${subHtml}<span class="hanko" lang="ja">${BANNER_SEAL[tab]}</span></div>`;
+    <div class="date">${label}</div><div class="big">${esc(big)}</div>${sub ? `<p class="sub">${esc(sub)}</p>` : ''}${subHtml}<span class="hanko" aria-hidden="true">${ic(BANNER_SEAL[tab])}</span></div>`;
 }
 // Il·lustracions de tinta com a fons suau d'algunes targetes (segons el títol)
 const CARD_ART = { 'Estat': 'mussol', 'El meu perfil': 'eclipsi','Escalada d\'avui': 'mans-pinca', 'Força de dits': 'mans-pinca', 'Afegir via': 'mans-roca', 'Progressió': 'catedral', 'Recordatoris': 'lluna', 'Lesions': 'espina', 'Son i recuperació': 'mussol' };
@@ -295,18 +296,19 @@ function render() {
   // El rellotge i el descans es posen al valor real al moment (si no, quedarien a 00:00 fins al següent tic de 250 ms)
   if (tab === 'session' && S.active) { tick(); ticker = setInterval(tick, 250); }
   wakeSync();
+  cosSoon();
 }
 
 // Un exercici del pla ja està fet avui? (a casa: apuntat; escalada: hi ha sessió d'escalada; gym: surt en una sessió d'avui)
 function doneToday(name) {
   if (isHomeEx(name)) return homeOn(name).length > 0;
   const ss = S.sessions.filter(s => s.date === today());
-  return isClimbEx(name) ? ss.some(s => s.type === 'escalada') : ss.some(s => (s.exercises || []).some(e => e.name === name));
+  return isClimbEx(name) ? ss.some(s => s.type === 'escalada' || (s.split && s.split.escalada)) : ss.some(s => (s.exercises || []).some(e => e.name === name));
 }
 // ---------- Inici ----------
 function viewHome() {
   const m = metrics();
-  const [state, cls] = m.acwr === 0 ? ['Sense dades', ''] : m.acwr > 1.5 ? ['Sobrecàrrega', 'bad'] : m.acwr > 1.3 ? ['Alerta', 'warn'] : m.acwr < 0.8 ? ['Poca càrrega', 'warn'] : ['Òptim', 'ok'];
+  const [state, cls] = deloadOn() ? ['Descàrrega', 'ok'] : m.acwr === 0 ? ['Sense dades', ''] : m.acwr > 1.5 ? ['Sobrecàrrega', 'bad'] : m.acwr > 1.3 ? ['Alerta', 'warn'] : m.acwr < 0.8 ? ['Poca càrrega', 'warn'] : ['Òptim', 'ok'];
   // Càrrega de les últimes 8 setmanes
   const weeks = [...Array(8)].map((_, i) => actSum(acts((7 - i) * 7, (8 - i) * 7)).load);
   const max = Math.max(1, ...weeks);
@@ -317,23 +319,23 @@ function viewHome() {
   // Anells d'estat: setmana (dies entrenats / dies del pla), càrrega (ràtio aguda:crònica) i recuperació (son i sensació, 7 dies)
   const st = streakStats(), target = st.planned || S.profile.days || 3;
   const rv = recs().filter(r => daysAgo(r.date) < 7).flatMap(r => [r.sleep, r.feel]).filter(Boolean), rAvg = rv.length ? rv.reduce((a, b) => a + b, 0) / rv.length : null;
-  const KJ = { Setmana: '週', 'Càrrega': '荷', 'Recuperació': '休' };
-  const ring = (f, txt, label, color, kj = KJ[label]) => `<div class="ring"><svg viewBox="0 0 100 100" role="img" aria-label="${label}: ${txt}"><circle class="bg" cx="50" cy="50" r="40"/>${f > 0 ? `<circle class="fg" cx="50" cy="50" r="40" stroke="${color}" stroke-dasharray="${(251.3 * Math.min(1, f)).toFixed(1)} 251.3"/>` : ''}<text x="50" y="58">${txt}</text></svg><small><i lang="ja">${kj}</i>${label}</small></div>`;
+  const ring = (f, txt, label, color) => `<div class="ring"><svg viewBox="0 0 100 100" role="img" aria-label="${label}: ${txt}"><circle class="bg" cx="50" cy="50" r="40"/>${f > 0 ? `<circle class="fg" cx="50" cy="50" r="40" stroke="${color}" stroke-dasharray="${(251.3 * Math.min(1, f)).toFixed(1)} 251.3"/>` : ''}<text x="50" y="58">${txt}</text></svg><small>${label}</small></div>`;
   const dset = trainedDates();
   const d7 = [...Array(7)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - (6 - i)); return dset.has(ymd(d)); });
   const bi = GRADES.indexOf(m.best);
   const loadColor ={ ok: 'var(--ok)', warn: 'var(--warn)', bad: 'var(--bad)' }[cls] || 'var(--muted)';
   return `
   <div class="hero">
-    <span class="vert" lang="ja">登る</span>${eyeSvg()}
+    <span class="vert" aria-hidden="true"></span>${eyeSvg()}
     <div class="date">${S.profile.name ? `${esc(S.profile.name)} · ` : ''}${dt}</div>
     <div class="big">${S.active ? 'Sessió en curs' : !items.length ? 'Dia de descans' : left ? 'Avui toca' : 'Fet per avui'}</div>
     <p class="sub">${!items.length ? '' : left === items.length || !left ? `${items.length} ${items.length === 1 ? 'exercici' : 'exercicis'}` : `Et ${left === 1 ? 'queda' : 'queden'} ${left} de ${items.length}`}</p>
-    <span class="hanko" lang="ja">目</span>
+    <span class="hanko" aria-hidden="true">${ic('eye')}</span>
     ${S.active ? `<button class="start" onclick="go('session')">Continuar sessió ${arrow}</button>` : `<button class="start" onclick="startSession()">Començar sessió ${arrow}</button>`}
   </div>
+  ${testHome()}${viewDeload()}
   <div class="card day hday ${items.length ? '' : 'rest'}"><img class="lily" src="lliri.png" alt="" aria-hidden="true">
-    <h2><span class="wd" lang="ja" style="margin-top:-2px">${'月火水木金土日'[todayIdx]}</span>${DAY_NAMES[todayIdx]}</h2>
+    <h2><span class="wd" aria-hidden="true">${new Date().getDate()}</span>${DAY_NAMES[todayIdx]}</h2>
     ${items.length ? (() => {
       const li = arr => `<ul>${arr.map(i => `<li class="${doneToday(i) ? 'ok' : ''}">${doneToday(i) ? ic('check') : ''}${injRisk(i) ? warnI() : ''}${esc(i)}</li>`).join('')}</ul>`;
       const main = items.filter(i => !isHomeEx(i)), home = items.filter(isHomeEx);
@@ -350,7 +352,7 @@ function viewHome() {
     <div class="rings">${ring(st.thisWeek / target, `${st.thisWeek}/${target}`, 'Setmana', 'var(--accent-soft)')}${ring(m.acwr / 2, m.acwr ? m.acwr.toFixed(1) : '—', 'Càrrega', loadColor)}${rAvg ? ring(rAvg / 5, rAvg.toFixed(1), 'Recuperació', 'var(--ok)') : (() => {
       // Sense dades de recuperació: intensitat mitjana (esforç per minut) dels últims 7 dies
       const s7 = actSum(acts(0, 7));
-      return ring(s7.rpe / 10, s7.rpe ? s7.rpe.toFixed(1) : '—', 'Intensitat', 'var(--ok)', '力');
+      return ring(s7.rpe / 10, s7.rpe ? s7.rpe.toFixed(1) : '—', 'Intensitat', 'var(--ok)');
     })()}</div>
     <div class="stats" style="grid-template-columns:repeat(2,1fr)">
       <div class="stat"><div class="g7" aria-hidden="true">${d7.map(on => `<i class="${on ? 'on' : ''}"></i>`).join('')}</div><b>${m.count7}</b><span>7 dies</span></div>
@@ -512,7 +514,7 @@ function wzHtml() {
   if (w.phase === 'intro') return `<button class="primary" style="width:100%;margin-bottom:14px" onclick="wzBegin()">${ic('play')}Començar</button>${warmSteps(WARMUP)}`;
   const bar = `<div class="wz-bar">${WARMUP.map((_, k) => `<i class="${w.phase === 'done' || k < w.i ? 'done' : k === w.i ? 'cur' : ''}"></i>`).join('')}</div>`;
   if (w.phase === 'done') return `${bar}<div class="wz-done"><div class="wz-enso"><svg viewBox="0 0 200 200" aria-hidden="true"><path class="e1" d="M146 36A74 74 0 1 0 172 106"/><path class="e2" d="M150 32A78 78 0 1 0 176 112"/></svg>
-      <img class="inkw zen" src="art/meditacio.png" alt=""><span class="wz-seal" lang="ja" aria-hidden="true">整</span><span class="wz-vert" lang="ja" aria-hidden="true">準備完了</span></div>
+      <img class="inkw zen" src="art/meditacio.png" alt=""><span class="wz-seal" aria-hidden="true">${ic('check')}</span></div>
     <h3>Escalfament fet</h3></div>
     <button class="primary" style="width:100%" onclick="warmupBack()">${S.active ? 'Tornar a la sessió' : 'Començar sessió'}</button>`;
   const s = WARMUP[w.i], timed = w.end > 0, left = timed ? Math.max(0, (w.end - Date.now()) / 1000) : 0;
@@ -595,7 +597,7 @@ function setItv(k, el) {
 // Pantalla encesa mentre hi ha una sessió, l'escalfament o el temporitzador en marxa (si el navegador ho permet)
 let wakeL = null;
 async function wakeSync() {
-  const want = !!(S.active || itvRun || mp || (wz && wz.phase !== 'intro' && wz.phase !== 'done'));
+  const want = !!(S.active || tsw || itvRun || mp || (wz && wz.phase !== 'intro' && wz.phase !== 'done'));
   try {
     if (want && !wakeL && 'wakeLock' in navigator && document.visibilityState === 'visible') { wakeL = await navigator.wakeLock.request('screen'); wakeL.addEventListener('release', () => { wakeL = null; }); }
     else if (!want && wakeL) { const w = wakeL; wakeL = null; await w.release(); }
@@ -674,7 +676,7 @@ function viewHang() {
     <div class="hg-stage"><div class="hg-glow"></div>
       <svg class="hg-ring" viewBox="0 0 200 200" aria-hidden="true"><circle class="t" cx="100" cy="100" r="88"/><circle class="p" id="hgr" cx="100" cy="100" r="88" style="stroke-dasharray:${HG_C.toFixed(1)};stroke-dashoffset:0"/></svg>
       <div class="hg-mid"><span class="hg-img">${img}</span><span class="hg-pause" aria-hidden="true"><i></i><i></i></span><b id="hgn">${itv.work}</b>
-        <span class="hg-win" aria-hidden="true">${ic('check')}<em>+${itvFrom && itvFrom.tab === 'session' ? G_HANG_BONUS : G_HOME}<small lang="ja">運</small></em></span></div></div>
+        <span class="hg-win" aria-hidden="true">${ic('check')}<em>+${itvFrom && itvFrom.tab === 'session' ? G_HANG_BONUS : G_HOME}<small>${ic('star')}</small></em></span></div></div>
     <div class="hg-sets" id="hgsets">${[...Array(itv.sets)].map(() => '<i><b></b></i>').join('')}</div>
     <div class="hg-reps" id="hgreps">${[...Array(itv.reps)].map(() => '<i></i>').join('')}</div>
     <button class="hg-btn" id="hgbtn" aria-label="Aturar o començar" onclick="itvStart()">${ic('stop')}</button>
@@ -768,7 +770,7 @@ function wzCancel() { if (wz && !['intro', 'done'].includes(wz.phase)) wzAskCanc
 function wzQuit() { wzAsk = false; wzStop(); picking = false; S.active ? render() : go('home'); }
 function tick() {
   if (!S.active) return;
-  const el = $('clock'); if (el) el.textContent = fmt((Date.now() - S.active.start) / 1000);
+  const el = $('clock'); if (el && !S.active.past) { const m = sessMs(S.active); el.textContent = fmt((m[S.active.type] || 0) / 1000); document.querySelectorAll('[data-clk]').forEach(x => { x.textContent = fmt((m[x.dataset.clk] || 0) / 1000); }); }
   const r = $('rest');
   if (r) {
     const left = (restEnd - Date.now()) / 1000;
@@ -797,7 +799,7 @@ function sessMusc(a) {
   const parts = (a.exercises || []).map(e => muscOf(e.name)).filter(Boolean);
   if (a.type === 'escalada' || a.climbs.length) parts.unshift(MUSC_CLIMB);
   const m = parts.length ? spread(parts, 1) : {}, l = MUSC.filter(([k]) => m[k]).sort((x, y) => m[y[0]] - m[x[0]]);
-  return l.length ? `<div class="mchips">${l.map(([k, n, kj, c]) => `<span style="--mc:${c};--o:${(.45 + m[k] * 1.6).toFixed(2)}"><i lang="ja">${kj}</i>${n}</span>`).join('')}</div>` : '';
+  return l.length ? `<div class="mchips">${l.map(([k, n, c]) => `<span style="--mc:${c};--o:${(.45 + m[k] * 1.6).toFixed(2)}"><i></i>${n}</span>`).join('')}</div>` : '';
 }
 function viewSession() {
   const a = S.active;
@@ -810,7 +812,7 @@ function viewSession() {
   const pick = a.pick || (a.pick = { color: 'Verd', level: 'fàcil' });
   return run + `
   <div class="card">
-    <div class="seg">${Object.entries(TYPES).filter(([t]) => t !== 'casa' || a.type === 'casa').map(([t, n]) => `<button class="${a.type === t ? 'on' : ''}" onclick="setType('${t}')">${n}</button>`).join('')}</div>
+    <div class="seg stabs">${Object.entries(TYPES).filter(([t]) => t !== 'casa' || a.type === 'casa').map(([t, n]) => `<button class="${a.type === t ? 'on' : ''}" aria-pressed="${a.type === t}" onclick="setType('${t}')">${n}${a.past ? '' : `<small data-clk="${t}">00:00</small>`}</button>`).join('')}</div>
     ${sessMusc(a)}
     ${a.past ? `<p class="pasth">${ic('back')}<b>${dayLong(a.date)}</b></p><label>Durada (min)</label><input type="number" min="1" inputmode="numeric" value="${a.dur}" onchange="S.active.dur=Math.max(1,+this.value||1);save()">` : `${Array.isArray(a.warmup) ? `<p class="wudone">${ic('check')}Escalfament fet</p>` : `<button class="small wubtn" onclick="openWarmup()">${ic('play')}Escalfament guiat <small>opcional · 5 min</small></button>`}
     <div class="timer" id="clock">00:00</div>
@@ -844,8 +846,8 @@ function viewSession() {
 const FEEL = ['Fatal', 'Fluix', 'Normal', 'Bé', 'Genial'], SLEEP = ['Gens', 'Poc', 'Regular', 'Bé', 'Molt bé'];
 const FOCUS = { forca: 'Força', resistencia: 'Resistència', tecnica: 'Tècnica', projecte: 'Projecte', volum: 'Volum', suau: 'Suau' };
 const PAIN_Z = { dits: 'Dits', colzes: 'Colzes', espatlles: 'Espatlles', canells: 'Canells', esquena: 'Esquena', genolls: 'Genolls' }, PAIN_L = { 3: 'una mica', 6: 'força' };
-function finOpen() { const a = S.active; a.fin = true; a.endAt = a.past ? 0 : Date.now(); discardAsk = false; save(); render(); scrollTo(0, 0); }
-function finBack() { const a = S.active; delete a.fin; delete a.endAt; save(); render(); scrollTo(0, 0); }
+function finOpen() { const a = S.active; a.fin = true; a.endAt = a.past ? 0 : a.watch ? a.endAt : Date.now(); discardAsk = false; save(); render(); scrollTo(0, 0); }
+function finBack() { const a = S.active; delete a.fin; if (!a.watch) delete a.endAt; save(); render(); scrollTo(0, 0); }
 function finSet(k, v) { const a = S.active; a[k] = a[k] === v ? undefined : v; save(); render(); }
 function finTog(k, v) { const a = S.active, l = a[k] || (a[k] = []), i = l.indexOf(v); if (i < 0) l.push(v); else l.splice(i, 1); save(); render(); }
 function finPain(z) { const p = S.active.pain || (S.active.pain = {}); p[z] = p[z] === 3 ? 6 : p[z] ? 0 : 3; if (!p[z]) delete p[z]; save(); render(); }
@@ -853,7 +855,8 @@ function viewFinish(a) {
   const five = (names, val, on) => `<div class="fin5">${names.map((n, i) => `<button class="${val === i + 1 ? 'on' : ''}" aria-pressed="${val === i + 1}" onclick="${on(i + 1)}"><b>${i + 1}</b><small>${n}</small></button>`).join('')}</div>`;
   const chip = (on, click, t) => `<button class="chip${on ? ' on' : ''}" aria-pressed="${!!on}" onclick="${click}">${t}</button>`;
   const slp = (recs().find(r => r.date === today()) || {}).sleep;
-  return `<div class="card fin"><h2>Com ha anat?</h2>
+  const sp = a.past || a.watch ? null : sessSplit(a, a.endAt);
+  return `<div class="card fin"><h2>Com ha anat?</h2>${sp ? `<p class="muted" style="margin:0 0 10px">${splitTxt(sp)}</p>` : ''}
     ${five(FEEL, a.feel, v => `finSet('feel',${v})`)}
     <label>Esforç</label>${scale('rpe', a.rpe)}
     <label>Fatiga</label>${scale('fatigue', a.fatigue)}
@@ -884,7 +887,15 @@ function sldMove(el) {
 }
 const scale = (key, val) => slider('sc-' + key, val || 5, `setScale('${key}',+this.value)`);
 function setScale(key, n) { S.active[key] = n; save(); }
-function setType(t) { S.active.type = t; save(); render(); }
+// Cada pestanya de la sessió té el seu temps: en canviar, s'atura l'un i continua l'altre. tm = mil·lisegons ja tancats de cada tipus; sw = quan ha començat el tram actual
+function sessMs(a, end = Date.now()) { const r = { ...(a.tm || {}) }; r[a.type] = (r[a.type] || 0) + Math.max(0, end - (a.sw || a.start)); return r; }
+function setType(t) { const a = S.active; if (a.type === t) return; if (!a.past) { a.tm = sessMs(a); a.sw = Date.now(); } a.type = t; save(); render(); }
+// Minuts de cada tipus en acabar. Un tipus amb menys d'un minut (una pestanya tocada sense voler) se suma a l'altre
+function sessSplit(a, end) {
+  const l = Object.entries(sessMs(a, end)).sort((x, y) => y[1] - x[1]), big = l.filter(([, v]) => v >= 60000); if (big.length < 2) return null;
+  const extra = l.filter(([, v]) => v < 60000).reduce((s, [, v]) => s + v, 0); big[0][1] += extra;
+  return Object.fromEntries(big.map(([k, v]) => [k, Math.max(1, Math.round(v / 60000))]));
+}
 // Botons de selecció (sense tornar a pintar, per no perdre el text escrit)
 function segPick(key, opts, val) {
   return `<div class="seg" id="sg-${key}">${Object.entries(opts).map(([k, n]) =>
@@ -899,6 +910,9 @@ const IC = {
   semiflash: `<path d="${BOLT}" fill="none"/><clipPath id="hb"><rect x="0" y="0" width="12" height="24"/></clipPath><path d="${BOLT}" fill="currentColor" clip-path="url(#hb)"/>`,
   noflash: `<path d="${BOLT}" opacity=".55"/><path d="M4 4L20 20"/>`,
   star: '<path d="M12 3L14.8 8.8L21 9.7L16.5 14.1L17.6 20.3L12 17.3L6.4 20.3L7.5 14.1L3 9.7L9.2 8.8Z"/>',
+  // Icones dels segells
+  mtn: '<path d="M2.500 19L9 7L13 14L15.500 10L21.500 19Z"/>', bars: '<path d="M5 20V13M12 20V5M19 20V9"/>', cal: '<path d="M4 7H20V20H4ZM4 11.500H20M8.500 3.500V7M15.500 3.500V7"/>', user: '<circle cx="12" cy="8" r="4"/><path d="M4.500 20.500C5 15.500 8 14 12 14S19 15.500 19.500 20.500"/>',
+  eye: '<path d="M2.500 12C6 6.500 18 6.500 21.500 12C18 17.500 6 17.500 2.500 12Z"/><circle cx="12" cy="12" r="2.600"/>', sun: '<circle cx="12" cy="12" r="4.500" fill="currentColor"/><path d="M12 2.500V4.800M12 19.200V21.500M2.500 12H4.800M19.200 12H21.500M5.300 5.300L6.900 6.900M17.100 17.100L18.700 18.700M18.700 5.300L17.100 6.900M6.900 17.100L5.300 18.700"/>',
   // Icones d'interfície (en lloc de símbols de text)
   left: '<path d="M15 5L8 12L15 19"/>',
   right: '<path d="M9 5L16 12L9 19"/>',
@@ -1000,19 +1014,23 @@ function setGymLoad(n, v) {
   a.gymLoad[n] = +v || 0;
   syncGym();
 }
+const splitTxt = s => Object.keys(TYPES).filter(t => s[t]).map(t => `${TYPES[t]} ${s[t]} min`).join(' · ');
 function finishSession(endAt, auto) {
-  const a = S.active, end = a.endAt || (typeof endAt === 'number' ? endAt : Date.now());
+  const a = S.active, end = a.endAt || (typeof endAt === 'number' ? endAt : Date.now()), split = a.past || a.watch ? null : sessSplit(a, end);
+  const ms = a.past || a.watch ? {} : sessMs(a, end), type = Object.keys(ms).sort((x, y) => ms[y] - ms[x])[0] || a.type;   // el tipus principal és el que ha durat més
   S.sessions.unshift({
-    id: a.id, date: a.date, type: a.type, warmup: a.warmup, climbs: a.climbs, exercises: a.exercises,
-    duration: a.past ? Math.max(1, +a.dur || 60) : Math.max(1, Math.round((end - a.start) / 60000)),
+    id: a.id, date: a.date, type, ...(split ? { split } : {}), warmup: a.warmup, climbs: a.climbs, exercises: a.exercises,
+    duration: a.past ? Math.max(1, +a.dur || 60) : split ? Object.values(split).reduce((x, y) => x + y, 0) : Math.max(1, Math.round((end - a.start) / 60000)),
     rpe: a.rpe || 5, fatigue: a.fatigue || 5,
     ...(a.feel ? { feel: a.feel } : {}), ...((a.focus || []).length ? { focus: a.focus } : {}), ...((a.tired || []).length ? { tired: a.tired } : {}),
     ...(Object.keys(a.pain || {}).length ? { pain: a.pain } : {})
   });
+  if (a.garmin) S.sessions[0].garmin = a.garmin;
+  if (a.fitId) S.sessions[0].fitId = a.fitId;
   const s0 = S.sessions[0];
-  if (a.past) S.sessions.sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : y.id - x.id));
+  if (a.past || a.watch) S.sessions.sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : y.id - x.id));
   S.active = null; restEnd = 0; discardAsk = false; if (itvFrom && itvFrom.tab === 'session') itvFrom = null; save(); go('home');
-  toast(`${auto ? 'Sessió tancada per inactivitat (−1 h) · ' : 'Sessió desada · '}${s0.duration} min${(s0.climbs || []).length ? ` · ${s0.climbs.length} vies` : ''}`);
+  toast(`${auto ? 'Sessió tancada per inactivitat (−1 h) · ' : 'Sessió desada · '}${s0.split ? splitTxt(s0.split) : `${s0.duration} min`}${(s0.climbs || []).length ? ` · ${s0.climbs.length} ${s0.climbs.length === 1 ? "via" : "vies"}` : ''}`);
 }
 // Les confirmacions es fan dins la pàgina (confirm() no funciona a tots els navegadors)
 let discardAsk = false;
@@ -1037,7 +1055,10 @@ setInterval(idleCheck, 30000); document.addEventListener('visibilitychange', () 
 let sessEdit = null;   // { i, duration, rpe, type }
 function editSession(i) { const s = S.sessions[i]; sessEdit = { i, duration: s.duration || 60, rpe: s.rpe || 5, type: s.type }; delSessAsk = -1; render(); }
 function saveSessEdit() {
-  const e = sessEdit, s = S.sessions[e.i]; if (s) { s.duration = Math.max(1, Math.min(1440, Math.round(+$('sedur').value) || s.duration)); s.rpe = e.rpe; s.type = e.type; save(); }
+  const e = sessEdit, s = S.sessions[e.i]; if (s) { const d = Math.max(1, Math.min(1440, Math.round(+$('sedur').value) || s.duration));
+    if (s.split && e.type !== s.type) delete s.split;   // tota la sessió passa a ser del tipus triat
+    else if (s.split && d !== s.duration) { const k = Object.keys(s.split), o = k.find(x => x !== s.type), v = Math.min(d - 1, Math.round(s.split[o] * d / s.duration)); if (v < 1) delete s.split; else s.split = { [s.type]: d - v, [o]: v }; }
+    s.duration = d; s.rpe = e.rpe; s.type = e.type; save(); }
   sessEdit = null; render(); toast('Sessió corregida');
 }
 const viewSessEdit = e => `<div class="sess"><div class="seg">${Object.entries(TYPES).map(([t, n]) => `<button class="${e.type === t ? 'on' : ''}" onclick="sessEdit.duration=+$('sedur').value;sessEdit.type='${t}';render()">${n}</button>`).join('')}</div>
@@ -1048,11 +1069,11 @@ function sessDetail(s) {
   const i = S.sessions.indexOf(s);
   if (sessEdit && sessEdit.i === i) return viewSessEdit(sessEdit);
   return `<div class="sess">
-    <div class="row" style="justify-content:space-between"><b>${TYPES[s.type] || s.type}</b>
+    <div class="row" style="justify-content:space-between"><b>${s.split ? Object.keys(TYPES).filter(t => s.split[t]).map(t => TYPES[t]).join(' + ') : TYPES[s.type] || s.type}</b>
       ${delSessAsk === i
         ? `<span class="row" style="flex:none"><button class="small" onclick="askDelSession(-1)">Cancel·lar</button><button class="small sure" style="background:var(--bad);color:#fff" onclick="delSession(${i})">Esborrar</button></span>`
         : `<span class="row" style="flex:none"><button class="small" onclick="editSession(${i})">Corregir</button><button class="small danger" onclick="askDelSession(${i})">Esborrar</button></span>`}</div>
-    <p style="margin:6px 0"><span class="tag">${s.duration} min</span> <span class="tag">esforç ${s.rpe}</span> <span class="tag">fatiga ${s.fatigue}</span>${Array.isArray(s.warmup) ? ` <span class="tag ok">escalfament${ic('check')}</span>` : ''}${Object.entries(s.pain || {}).filter(([, v]) => v > 0).map(([k, v]) => ` <span class="tag ${v >= 5 ? 'bad' : 'warn'}">dolor ${(PAIN_Z[k] || k).toLowerCase()}${PAIN_L[v] ? ' · ' + PAIN_L[v] : ' ' + v}</span>`).join('')}</p>
+    <p style="margin:6px 0"><span class="tag">${s.split ? splitTxt(s.split) : `${s.duration} min`}</span> <span class="tag">esforç ${s.rpe}</span> <span class="tag">fatiga ${s.fatigue}</span>${Array.isArray(s.warmup) ? ` <span class="tag ok">escalfament${ic('check')}</span>` : ''}${Object.entries(s.pain || {}).filter(([, v]) => v > 0).map(([k, v]) => ` <span class="tag ${v >= 5 ? 'bad' : 'warn'}">dolor ${(PAIN_Z[k] || k).toLowerCase()}${PAIN_L[v] ? ' · ' + PAIN_L[v] : ' ' + v}</span>`).join('')}</p>
     ${s.feel || s.focus || s.tired ? `<p style="margin:6px 0">${[s.feel ? FEEL[s.feel - 1] : '', ...(s.focus || []).map(k => FOCUS[k]), ...(s.tired || []).map(k => (MUSC.find(m => m[0] === k) || [])[1] + ' cansats')].filter(Boolean).map(t => `<span class="tag">${t}</span>`).join(' ')}</p>` : ''}
     ${s.garmin ? garminRow(s, i) : ''}
     ${(s.climbs || []).length ? `<p>${s.climbs.map(c => `<span class="tag ${c.result !== 'projecte' ? 'ok' : ''}">${dot(c.grade)}${c.grade}</span>`).join(' ')}</p>` : ''}
@@ -1097,7 +1118,7 @@ function viewRecent() {
     if (s.type === 'escalada' || (s.climbs || []).length) parts.unshift(MUSC_CLIMB);
     const m = parts.length ? spread(parts, 1) : {}, top = MUSC.filter(([k]) => m[k]).sort((x, y) => m[y[0]] - m[x[0]]).slice(0, 3);
     return `<li><button class="rs" onclick="calPick('${s.date}')"><span class="rsd"><b>${d.getDate()}</b><small>${MONTHS[d.getMonth()].slice(0, 3)}</small></span>
-      <span class="rsm"><b>${s.home ? esc(s.home.replace(' a casa', '').replace(' a la barra de casa', '')) : TYPES[s.type] || 'Sessió'}</b><small>${s.duration ? s.duration + ' min' : ''}${top.length ? ' · ' + top.map(x => x[1]).join(', ') : ''}</small></span>
+      <span class="rsm"><b>${s.home ? esc(s.home.replace(' a casa', '').replace(' a la barra de casa', '')) : s.split ? 'Escalada + Gym' : TYPES[s.type] || 'Sessió'}</b><small>${s.duration ? s.duration + ' min' : ''}${top.length ? ' · ' + top.map(x => x[1]).join(', ') : ''}</small></span>
       ${s.rpe ? `<span class="rse" style="--e:${s.rpe / 10}"><b>${s.rpe}</b><small>esforç</small></span>` : ''}${ic('right')}</button></li>`;
   };
   return `<div class="card"><h2>Últims entrenos</h2><ul class="list recent">${show.map(row).join('')}</ul>
@@ -1136,7 +1157,7 @@ function viewCharts() {
   const B = chBuckets(), all = acts(0, B.R * 2).map(a => ({ ...a, g: ago(a.date) })), A = all.filter(a => a.g < B.R), Q = all.filter(a => a.g >= B.R);
   const seg = `<div class="seg chrange">${[[30, '30 dies'], [91, '3 mesos'], [366, '1 any']].map(([v, n]) => `<button class="${chR === v ? 'on' : ''}" aria-pressed="${chR === v}" onclick="chR=${v};render()">${n}</button>`).join('')}</div>`;
   if (!A.length) return seg + `<div class="card"><div class="empty">${eyeSvg()}Encara no hi ha entrenaments</div></div>` + viewProgress();
-  return seg + chEvo(A, Q, B) + chAcum(A, Q, B) + chHeat() + chRadar(A, Q) + chMuscRows(A, B) + chDonut(A) + chWeekday(A, B) + chIntens(A) + chBalance() + chScatter(A) + chFeel() + chFocus(B) + chFatigue() + chPain(B) + chSleep() + chHome(B) + chReps() + chRecords() + viewProgress();
+  return chYear() + seg + chEvo(A, Q, B) + chAcum(A, Q, B) + chHeat() + chCard('Mapa del cos', bodyMap(A)) + chRadar(A, Q) + chMuscRows(A, B) + chDonut(A) + chWeekday(A, B) + chIntens(A) + chBalance() + chScatter(A) + chHr() + chFeel() + chFocus(B) + chFatigue() + chPain(B) + chSleep() + chHome(B) + chReps() + chTests() + chRecords() + viewProgress();
 }
 // 1. Evolució: esforç, temps, entrenos (apilats per activitat) o intensitat
 function chEvo(A, Q, B) {
@@ -1188,13 +1209,13 @@ function chRadar(A, Q) {
     ${q ? chLeg([['var(--accent-soft)', 'Ara'], ['var(--muted)', 'Període anterior']]) : ''}`, `Més treballat: ${MUSC[top][1].toLowerCase()} (${Math.round(a[top])} %)`);
 }
 // Files de minibarres amb la mateixa escala per a totes
-const chRow = (kj, col, name, vals, B, f, tot, mx) => `<div class="chrow" style="--mc:${col}"><b>${kj ? `<i lang="ja">${kj}</i>` : ''}${name}</b><span class="chmini">${vals.map((v, i) => `<i data-t="${name}, ${B.lab(i)}: ${f(v)}"><u style="height:${v ? Math.max(8, v / mx * 100).toFixed(0) : 0}%"></u></i>`).join('')}</span><em>${tot}</em></div>`;
+const chRow = (mark, col, name, vals, B, f, tot, mx) => `<div class="chrow" style="--mc:${col}"><b>${mark ? '<i></i>' : ''}${name}</b><span class="chmini">${vals.map((v, i) => `<i data-t="${name}, ${B.lab(i)}: ${f(v)}"><u style="height:${v ? Math.max(8, v / mx * 100).toFixed(0) : 0}%"></u></i>`).join('')}</span><em>${tot}</em></div>`;
 // 5. Cada múscul al llarg del temps
 function chMuscRows(A, B) {
   const MUSC = chMusc(A);
   const v = {}; MUSC.forEach(([k]) => v[k] = Array(B.n).fill(0)); A.forEach(a => { const i = B.idx(a.g); Object.entries(a.m).forEach(([k, x]) => { if (v[k] && i >= 0) v[k][i] += x; }); });
   const mx = Math.max(1, ...Object.values(v).flat());
-  return chCard('Cada múscul', MUSC.map(([k, n, kj, c]) => chRow(kj, c, n, v[k], B, x => Math.round(x), Math.round(v[k].reduce((a, b) => a + b, 0)), mx)).join('') + `<div class="chrow chrx"><b></b><span class="wkl"><span>abans</span><span>ara</span></span><em></em></div>`, 'Esforç per múscul');
+  return chCard('Cada múscul', MUSC.map(([k, n, c]) => chRow(1, c, n, v[k], B, x => Math.round(x), Math.round(v[k].reduce((a, b) => a + b, 0)), mx)).join('') + `<div class="chrow chrx"><b></b><span class="wkl"><span>abans</span><span>ara</span></span><em></em></div>`, 'Esforç per múscul');
 }
 // 6. Repartiment del temps per activitat
 function chDonut(A) {
@@ -1254,6 +1275,11 @@ function chFatigue() {
 // Respostes de tancar la sessió: sensació, què has treballat, dolor i son
 const chFive = (title, l, names, k) => l.length < 2 ? '' : chCard(title, chCols(l.map(s => s[k]), l.map(s => +s.date.slice(8)), l.map(s => `${chDay(s.date)}: ${names[s[k] - 1].toLowerCase()} (${s[k]}/5)`), i => l[i][k] >= 4 ? '#3fd1a4' : l[i][k] === 3 ? '#f2c14e' : 'var(--accent-soft)', 5),
   `Mitjana: ${(l.reduce((a, s) => a + s[k], 0) / l.length).toFixed(1)} de 5`);
+// Pols mitjà de cada sessió feta amb el rellotge
+function chHr() {
+  const l = S.sessions.filter(s => s.garmin && s.garmin.avg).slice(0, 14).reverse(); if (l.length < 2) return '';
+  return chCard('Pols', chCols(l.map(s => s.garmin.avg), l.map(s => +s.date.slice(8)), l.map(s => `${chDay(s.date)}: ${s.garmin.avg} de mitjana${s.garmin.max ? ` · màxim ${s.garmin.max}` : ''}`), () => 'var(--accent-soft)', Math.max(...l.map(s => s.garmin.avg)) * 1.1), `Mitjana: ${Math.round(l.reduce((a, s) => a + s.garmin.avg, 0) / l.length)} ppm`);
+}
 const chFeel = () => chFive('Com han anat', S.sessions.filter(s => s.feel).slice(0, 14).reverse(), FEEL, 'feel');
 const chSleep = () => chFive('Son', recs().filter(r => r.sleep).slice().sort(byDate).slice(-14), SLEEP, 'sleep');
 function chFocus(B) {
@@ -1760,7 +1786,7 @@ function mpInner() {
     <div class="hg-stage"${stage}><div class="hg-glow"></div>
       <svg class="hg-ring" viewBox="0 0 200 200" aria-hidden="true"><circle class="t" cx="100" cy="100" r="88"/><circle class="p" id="mpr" cx="100" cy="100" r="88" style="stroke-dasharray:${HG_C.toFixed(1)};stroke-dashoffset:0"/></svg>
       <div class="hg-mid"><span class="hg-img">${mpImg(e, m.g)}</span><span class="hg-pause" aria-hidden="true"><i></i><i></i></span>${m.done ? '' : val}${isLog ? '<span class="mphint" aria-hidden="true">‹ +1 &nbsp;·&nbsp; −1 ›</span>' : ''}
-        <span class="hg-win" aria-hidden="true">${ic('check')}<em>+${G_HOME}<small lang="ja">運</small></em></span></div></div>
+        <span class="hg-win" aria-hidden="true">${ic('check')}<em>+${G_HOME}<small>${ic('star')}</small></em></span></div></div>
 <div class="mprow">${isLog ? '<button aria-label="Una menys" onclick="mpBump(-1)">−</button>' : ''}<p class="mplabel"><b>${nm}</b>${det}</p>${isLog ? '<button aria-label="Una més" onclick="mpBump(1)">+</button>' : ''}</div>
     <div class="hg-sets mpex" aria-hidden="true">${exs}</div>
     <div class="hg-reps" aria-hidden="true">${sets}</div>${m.done ? '' : btn + ctl}`;
@@ -1849,12 +1875,13 @@ async function almCard() {
   x.fillStyle = '#c8402a'; x.fillRect(40, 40, W - 80, H - 80);
   x.fillStyle = '#f4ecdc'; x.fillRect(60, 60, W - 120, H - 120);
   x.fillStyle = '#100f0e'; x.textAlign = 'center';
-  x.font = '900 150px "Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",serif'; x.fillText('朝', W / 2, 250);
+  x.fillStyle = '#c8402a'; x.beginPath(); x.arc(W / 2, 195, 62, 0, 7); x.fill();   // sol
+  x.strokeStyle = '#c8402a'; x.lineWidth = 10; x.lineCap = 'round'; for (let i = 0; i < 12; i++) { const t = i * Math.PI / 6; x.beginPath(); x.moveTo(W / 2 + Math.cos(t) * 80, 195 + Math.sin(t) * 80); x.lineTo(W / 2 + Math.cos(t) * 102, 195 + Math.sin(t) * 102); x.stroke(); }
   const s = Math.floor(560 / (n + 8)), S_ = s * (n + 8), ox = Math.round((W - S_) / 2), oy = 330;
   x.fillStyle = '#fff'; x.fillRect(ox, oy, S_, S_); x.fillStyle = '#000';
   for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (q.isDark(r, k)) x.fillRect(ox + (k + 4) * s, oy + (r + 4) * s, s, s);
   x.fillStyle = '#100f0e'; x.font = '800 54px system-ui,sans-serif'; x.fillText('CLIMB', W / 2, 1000);
-  x.fillStyle = '#c8402a'; x.font = '600 34px system-ui,sans-serif'; x.fillText('Hangboard · 指', W / 2, 1060);
+  x.fillStyle = '#c8402a'; x.font = '600 34px system-ui,sans-serif'; x.fillText('Hangboard', W / 2, 1060);
   return c;
 }
 async function almShowCard() {
@@ -1961,7 +1988,7 @@ function almRingStart() {
 }
 function almRingView() {
   almS.mode = 'ring'; almCamOff();
-  almBox(`<div class="almr"><span class="almk" lang="ja">朝</span><b id="almclk"></b>
+  almBox(`<div class="almr"><span class="almk" aria-hidden="true">${ic('sun')}</span><b id="almclk"></b>
     <button class="primary almscan" onclick="almScan()">${ic('play')}Escanejar la targeta</button></div>`, 'ring');
   almTick();
 }
@@ -2222,12 +2249,12 @@ function viewPlan() {
   const row = ({ x, k }) => { const on = k < list.length; return `<li class="${on ? '' : 'off'}">${EXIMG[x] ? `<img src="exercicis/${EXIMG[x]}" alt="">` : '<i class="noimg"></i>'}<span><b>${injRisk(x) ? warnI() : ''}${esc(x)}</b><small>${isHomeEx(x) ? (homeMax(x) > 1 ? `${homeMax(x)} cops · ` : '') + `${homeMin(x)} min` : exGroup(x)}</small></span><button aria-label="${on ? 'Treure' : 'Tornar a posar'} ${esc(x)}" onclick="togglePlanChip(${i},${k})">${on ? ic('x') : '+'}</button></li>`; };
   const sect = (t, icon, l) => l.length ? `<p class="psect">${ic(icon)}${t}</p><ul class="plist">${l.map(row).join('')}</ul>` : '';
   const m = {}; W.forEach(w => Object.entries(w.m).forEach(([k, v]) => { m[k] = (m[k] || 0) + v; }));
-  const day = `<div class="card pday"><div class="cardhead"><h3><span class="wd" lang="ja">${'月火水木金土日'[i]}</span>${DAY_NAMES[i]}</h3>${i === todayIdx ? '<span class="tag warn">Avui</span>' : ''}</div>
+  const day = `<div class="card pday"><div class="cardhead"><h3><span class="wd" aria-hidden="true">${['Dl', 'Dt', 'Dc', 'Dj', 'Dv', 'Ds', 'Dg'][i]}</span>${DAY_NAMES[i]}</h3>${i === todayIdx ? '<span class="tag warn">Avui</span>' : ''}</div>
     ${planAdd === i ? viewPlanPicker(i) : `${all.length ? sect('El pati', 'pati', pati) + sect('A casa', 'home', casa) : '<p class="prest">Descans</p>'}
     <div class="padd"><button onclick="openPlanAdd(${i})">${ic('pati')}+ El pati</button><button onclick="openPlanAdd(${i},'A casa')">${ic('home')}+ A casa</button></div>
     ${!list.length ? '' : planCopy ? `<p class="psect">Copiar a</p><div class="pcopy">${DAY_NAMES.map((n, k) => k === i ? '' : `<button aria-label="Copiar a ${n}" onclick="planCopyTo(${i},${k})">${DAY_2[k]}</button>`).join('')}</div>` : `<button class="plink" onclick="planCopy=true;render()">Copiar aquest dia a un altre</button>`}`}</div>`;
   return `${viewRehab()}
-  <div class="card pweek"><h2>La teva setmana</h2><div class="pcols">${cols}</div>${any ? chLeg(Object.keys(TYPES).filter(t => W.some(w => w.r[t])).map(t => [ACT_COL[t], TYPES[t]])) : ''}</div>
+  <div class="card pweek"><div class="cardhead"><h2>La teva setmana</h2>${deloadOn() ? '<span class="tag ok">Descàrrega</span>' : ''}</div><div class="pcols">${cols}</div>${any ? chLeg(Object.keys(TYPES).filter(t => W.some(w => w.r[t])).map(t => [ACT_COL[t], TYPES[t]])) : ''}</div>
   ${day}
   ${any ? `<div class="card"><h2>Músculs de la setmana</h2>${muscBars(m)}</div>` : ''}
   ${!any ? '' : planClearAsk
@@ -2251,6 +2278,7 @@ let profEdit = false;
 function profEditOpen() { pd = null; profEdit = true; render(); window.scrollTo(0, 0); }
 function profEditClose() { pd = null; profEdit = false; render(); }
 function viewProfile() {
+  if (testOpen) return viewTest();
   if (!profEdit) return viewProfileSummary();
   const p = pdraft(), [col, lvl] = p.maxGrade.split(' '), yr = new Date().getFullYear();
   const goals = { bloc: 'Bloc', via: 'Via', mix: 'Mixt' };
@@ -2300,7 +2328,9 @@ function viewProfileSummary() {
     ${row('El meu roco', p.gym ? esc(p.gym) : '<em>—</em>')}
     ${row('Inici del cicle', sd)}
   </div>
-  ${PROFILE_EXTRA ? viewInjuries() + viewGarmin() + viewFingers() + viewWeight() + viewRecovery() + viewRemind() : ''}
+  ${viewTestCard()}
+  ${viewGarmin()}
+  ${PROFILE_EXTRA ? viewInjuries() + viewFingers() + viewWeight() + viewRecovery() + viewRemind() : ''}
   ${viewInstall()}
   <div class="card">
     <h2>Dades</h2>
@@ -2312,6 +2342,261 @@ function viewProfileSummary() {
     <input id="imp" type="file" accept=".json" style="display:none" onchange="importData(this.files[0])">
   </div>`;
 }
+// ---------- Test mensual: penjada, dominades i flexions màximes. Es fa cada mes, en una finestra de 3 dies ----------
+const TESTS = [{ k: 'hang', n: 'Penjada màxima', s: 'Regleta 20 mm', u: 's', img: 'penjades-regleta-20.png', c: '#ef5a3c' },
+  { k: 'pull', n: 'Dominades màximes', s: 'Seguides', u: 'reps', img: 'dominades.png', c: '#f2c14e' }, { k: 'push', n: 'Flexions màximes', s: 'Seguides', u: 'reps', img: 'flexions.png', c: '#5aa9ff' }];
+const tests = () => (S.tests = Array.isArray(S.tests) ? S.tests : []);
+let testOpen = null, tsw = null;   // valors del test en curs i cronòmetre { t0 }
+// Finestra d'aquest mes (o la del mes que ve, si ja ha passat)
+function testWin() {
+  const n = new Date(), D = S.testDay || 1, mk = m => ({ from: ymd(new Date(n.getFullYear(), m, D)), to: ymd(new Date(n.getFullYear(), m, D + 2)) });
+  let w = mk(n.getMonth()); if (today() > w.to || testDone(w)) w = mk(n.getMonth() + 1);
+  return w;
+}
+const testDone = w => tests().some(t => ago(t.date) - ago(w.from) <= 7 && t.date <= w.to);   // fet durant la finestra o la setmana d'abans
+const testDue = () => { const w = testWin(); return today() >= w.from && today() <= w.to; };
+const testLeft = () => { const n = -ago(testWin().to) + 1; return n === 1 ? 'Últim dia' : `Queden ${n} dies`; };
+function openTest() { testOpen = testOpen || {}; go('profile'); scrollTo(0, 0); }
+function closeTest() { tswOff(); testOpen = null; render(); scrollTo(0, 0); }
+function testSet(k, v) { testOpen[k] = Math.max(0, Math.min(999, Math.round(+v || 0))); render(); }
+const testPrev = k => { const l = tests().filter(t => t[k]).sort(byDate); return l.length ? l[l.length - 1][k] : 0; };
+function testSave() {
+  tswOff(); const v = TESTS.filter(t => testOpen[t.k] > 0); if (!v.length) return toast('Apunta almenys una prova');
+  const up = v.filter(t => testPrev(t.k) && testOpen[t.k] > Math.max(...tests().map(x => x[t.k] || 0))).length, r = tests().find(t => t.date === today()) || {};
+  if (!r.date) { r.date = today(); tests().push(r); }
+  v.forEach(t => { r[t.k] = testOpen[t.k]; }); testOpen = null; save(); testSync(); render(); scrollTo(0, 0);
+  toast(up ? `Test desat · ${up} ${up === 1 ? 'rècord' : 'rècords'}!` : 'Test desat');
+}
+// Cronòmetre de la penjada: 5 s per col·locar-te i compta fins que el pares
+function tswOff() { if (tsw) clearInterval(tsw.id); tsw = null; wakeSync(); }
+function tswTap() {
+  audioOn();
+  if (tsw) { const s = Math.floor((Date.now() - tsw.t0) / 1000); tswOff(); if (s > 0) { beep(1320, 120); testOpen.hang = s; } return render(); }
+  tsw = { t0: Date.now() + 5000, last: 6 }; tsw.id = setInterval(tswTick, 100); wakeSync(); render();
+}
+function tswTick() {
+  const el = $('tsw'); if (!tsw || !el) return tswOff();
+  const ms = Date.now() - tsw.t0, left = Math.ceil(-ms / 1000);
+  if (ms < 0) { if (left !== tsw.last) { tsw.last = left; if (left <= 3) sndCount(); } el.textContent = left; }
+  else { if (tsw.last) { tsw.last = 0; sndEnd(); } el.textContent = Math.floor(ms / 1000); }
+  el.classList.toggle('pre', ms < 0);
+}
+function viewTest() {
+  const o = testOpen, row = t => { const v = o[t.k] || 0, p = testPrev(t.k);
+    return `<div class="card tst"><div class="tsth"><img src="exercicis/${t.img}" alt=""><span><b>${t.n}</b><small>${t.s}${p ? ` · últim ${p} ${t.u}` : ''}</small></span></div>
+      ${t.k === 'hang' && tsw ? '<div class="tsw pre" id="tsw">5</div>' : `<div class="tstv"><button aria-label="Menys" onclick="testSet('${t.k}',${v - 1})">−</button><label><input type="number" inputmode="numeric" min="0" aria-label="${t.n}" value="${v || ''}" placeholder="0" onchange="testSet('${t.k}',this.value)"><small>${t.u}</small></label><button aria-label="Més" onclick="testSet('${t.k}',${v + 1})">+</button></div>`}
+      ${t.k === 'hang' ? `<button class="${tsw ? 'primary' : ''}" style="width:100%" onclick="tswTap()">${tsw ? 'Parar' : ic('play') + 'Cronòmetre'}</button>` : ''}</div>`; };
+  return `<div class="tsttop"><button class="small" onclick="closeTest()">${ic('left')}Tornar</button><span>Escalfa abans</span></div>${TESTS.map(row).join('')}
+    <button class="primary" style="width:100%" ${tsw ? 'disabled' : ''} onclick="testSave()">Desar el test</button>`;
+}
+const testRows = () => { const l = tests().slice().sort(byDate).slice(-12);
+  return TESTS.map(t => { const p = l.filter(x => x[t.k]), v = p.map(x => x[t.k]); if (!v.length) return ''; const n = v.length, d = n > 1 ? v[n - 1] - v[n - 2] : 0;
+    return `<div class="chrow" style="--mc:${t.c}"><b>${t.n.replace(/ màxim.*/, '')}</b><span class="chmini tall">${v.map((x, i) => `<i data-t="${t.n}, ${chDay(p[i].date)}: ${x} ${t.u}"><u style="height:${Math.max(6, x / Math.max(...v) * 100).toFixed(0)}%"></u></i>`).join('')}</span><em>${v[n - 1]} ${t.u}${d ? `<small class="tr ${d > 0 ? 'up' : 'dn'}">${d > 0 ? '+' : '−'}${Math.abs(d)}</small>` : ''}</em></div>`; }).join(''); };
+const chTests = () => tests().length ? chCard('Test mensual', testRows(), `Últim: ${chDay(tests().slice().sort(byDate).pop().date)}`) : '';
+function viewTestCard() {
+  const w = testWin(), due = testDue(), ok = notifSupported() && Notification.permission === 'granted' && S.testNotif;
+  return `<div class="card chc tcard${due ? ' due' : ''}"><div class="cardhead"><h2>Test mensual</h2>${due ? `<span class="tag warn">${testLeft()}</span>` : ''}</div>
+    ${tests().length ? `<p class="chr">${due ? 'Ja toca' : `Pròxim: del ${chDay(w.from)} al ${chDay(w.to)}`}</p>${testRows()}` : `<ul class="plist">${TESTS.map(t => `<li><img src="exercicis/${t.img}" alt=""><span><b>${t.n}</b><small>${t.s}</small></span></li>`).join('')}</ul>${due ? '' : `<p class="muted">Pròxim: del ${chDay(w.from)} al ${chDay(w.to)}</p>`}`}
+    <button class="${due ? 'primary' : ''}" style="width:100%;margin-top:12px" onclick="openTest()">Fer el test</button>
+    <div class="tset"><label for="tday">Comença el dia</label><select id="tday" onchange="S.testDay=+this.value;save();testSync();render()">${[...Array(26)].map((_, i) => `<option ${i + 1 === S.testDay ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></div>
+    <div class="padd"><button aria-pressed="${ok}" onclick="testNotifTog()">${ok ? ic('check') + 'Avís activat' : 'Avisa\'m'}</button><button onclick="testIcs()">Al calendari</button></div></div>`;
+}
+const testHome = () => testDue() ? `<div class="card thome"><span><b>Test mensual</b><small>${testLeft()}</small></span><button class="primary" onclick="openTest()">Fer-lo</button></div>` : '';
+// Avisos: amb l'app oberta, un per dia; amb l'app tancada, el navegador desperta sw.js de tant en tant (només Android amb l'app instal·lada)
+async function testNotifTog() {
+  if (S.testNotif && notifSupported() && Notification.permission === 'granted') { S.testNotif = false; save(); testSync(); return render(); }
+  if (!notifSupported()) return toast('Aquest navegador no té avisos: fes servir el calendari');
+  if (await Notification.requestPermission() !== 'granted') return toast('Els avisos estan bloquejats al navegador');
+  S.testNotif = true; save(); render(); testSync();
+  try { await (await navigator.serviceWorker.ready).periodicSync.register('test', { minInterval: 12 * 36e5 }); toast('Avís activat'); } catch { toast('Activat amb l\'app oberta: afegeix-lo també al calendari'); }
+}
+async function testSync() {   // deixa la finestra on sw.js la pugui llegir
+  try { const w = testWin(); await (await caches.open('climb-img-1')).put('./_avis.json', new Response(JSON.stringify({ on: !!S.testNotif, from: w.from, to: w.to, last: S.testNote || '' }))); } catch {}
+}
+function testRemind() {
+  if (!S.testNotif || !testDue() || S.testNote === today() || new Date().getHours() < 9) return;
+  if (notifyNow('Test mensual', testLeft())) { S.testNote = today(); save(); testSync(); }
+}
+function testIcs() {
+  const d = testWin().from.replace(/-/g, ''), e = ymd(new Date(new Date(testWin().to + 'T00:00:00').getTime() + 36 * 36e5)).replace(/-/g, ''), al = t => ['BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Test mensual', `TRIGGER:${t}`, 'END:VALARM'];
+  const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Climb//CA', 'CALSCALE:GREGORIAN', 'BEGIN:VEVENT', 'UID:climb-test-mensual@climb.local', `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '')}`,
+    `DTSTART;VALUE=DATE:${d}`, `DTEND;VALUE=DATE:${e}`, 'RRULE:FREQ=MONTHLY', 'SUMMARY:Climb · test mensual', 'DESCRIPTION:https://xenonmorph0-glitch.github.io/climb/', ...al('PT10H'), ...al('P1DT10H'), ...al('P2DT10H'), 'END:VEVENT', 'END:VCALENDAR'];
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([L.join('\r\n')], { type: 'text/calendar' })); a.download = 'climb-test.ics'; a.click();
+}
+
+// ---------- Setmana de descàrrega: compta les setmanes fortes seguides, però mana com et notes ----------
+// Fatiga sentida (1-10) dels últims 10 dies: fatiga i sensació de cada sessió i, amb la meitat de pes, el son. null = sense dades
+function feltFatigue() {
+  let s = 0, w = 0; const add = (v, p) => { s += v * p; w += p; }, inD = d => { const g = ago(d); return g >= 0 && g < 10; };
+  S.sessions.filter(x => inD(x.date)).forEach(x => { if (x.fatigue) add(x.fatigue, 1); if (x.feel) add((6 - x.feel) * 2, .5); if (Object.values(x.pain || {}).some(v => v >= 6)) add(9, .5); });
+  recs().filter(r => inD(r.date) && r.sleep).forEach(r => add((6 - r.sleep) * 2, .5));
+  return w ? s / w : null;
+}
+function hardWeeks() {
+  const L = [...Array(12)].map((_, i) => actSum(acts(i * 7, i * 7 + 7)).load), nz = L.filter(Boolean), base = nz.length ? nz.reduce((a, b) => a + b, 0) / nz.length : 0, end = S.deload ? ago(S.deload.start) - 7 : 1e9;
+  const run = k => { let n = 0; while (k < 12 && L[k] && L[k] >= base * .6 && k * 7 + 7 <= end) { n++; k++; } return n; };
+  return run(0) || (feltFatigue() >= 7.5 ? run(1) : 0);   // si encara et notes molt cansat, una última setmana suau no esborra les d'abans
+}
+const deloadOn = () => S.deload && ago(S.deload.start) >= 0 && ago(S.deload.start) < 7;
+function deloadAsk() {
+  if (deloadOn() || (S.deloadNo && ago(S.deloadNo) < 5)) return null;
+  const w = hardWeeks(), f = feltFatigue();
+  return (f === null ? w >= 6 : f >= 7.5 ? w >= 2 : f >= 6 ? w >= 3 : f >= 4.5 ? w >= 5 : w >= 8) ? { w, f } : null;
+}
+function deloadStart() { S.deload = { start: today(), cap: Math.max(50, Math.round(actSum(acts(1, 29)).load / 4 / 2)) }; save(); render(); toast('Setmana de descàrrega'); }
+function deloadStop() { const d = new Date(); d.setDate(d.getDate() - 7); S.deload.start = ymd(d); save(); render(); }
+function viewDeload() {
+  if (deloadOn()) {
+    const day = ago(S.deload.start), v = Math.round(actSum(acts(0, day + 1)).load), cap = S.deload.cap;
+    return `<div class="card dload on"><div class="cardhead"><h2>Setmana de descàrrega</h2><span class="tag ok">Dia ${day + 1} de 7</span></div>
+      <div class="phases">${[...Array(7)].map((_, k) => `<i class="${k <= day ? 'on' : ''}"></i>`).join('')}</div>
+      <p class="dlt">${v >= cap ? 'Ja n\'hi ha prou: descansa' : 'La meitat de sèries, sense arribar al límit'}</p>
+      <div class="dlb${v >= cap ? ' full' : ''}"><u style="width:${Math.min(100, v / cap * 100).toFixed(0)}%"></u></div><p class="muted">Esforç: ${v} de ${cap}</p>
+      <button class="plink" onclick="deloadStop()">Acabar-la abans</button></div>`;
+  }
+  const a = deloadAsk(); if (!a) return '';
+  return `<div class="card dload"><h2>Et toca descarregar</h2><p class="dlt">${a.w} setmanes fortes seguides${a.f === null ? '' : `<br>Fatiga: ${a.f.toFixed(1).replace('.', ',')} de 10`}</p>
+    <div class="padd"><button onclick="S.deloadNo=today();save();render()">Ara no</button><button class="primary" onclick="deloadStart()">Començar</button></div></div>`;
+}
+
+// ---------- Resum setmanal: surt sol el primer cop que entres cada setmana (la de dilluns a diumenge passada) ----------
+function weekData(k) {
+  const m = mondayOf(new Date()); m.setDate(m.getDate() - 7 * k); const s = new Date(m); s.setDate(s.getDate() + 6);
+  return { m, s, l: acts(ago(ymd(s)), ago(ymd(m)) + 1) };
+}
+function weekSummary() {
+  const { m, s, l } = weekData(1), p = weekData(2).l, c = actSum(l), q = actSum(p), days = [...Array(7)].map((_, i) => { const d = new Date(m); d.setDate(d.getDate() + i); return ymd(d); });
+  const D = days.map(d => { const r = {}; l.filter(a => a.date === d).forEach(a => { r[a.type] = (r[a.type] || 0) + a.load; }); return r; }), tot = r => Object.values(r).reduce((a, b) => a + b, 0), mx = Math.max(1, ...D.map(tot)), nd = D.filter(tot).length;
+  const inW = x => x.date >= days[0] && x.date <= days[6], ss = S.sessions.filter(inW), av = (a, k) => { const v = a.map(x => x[k]).filter(Boolean); return v.length ? v.reduce((x, y) => x + y, 0) / v.length : 0; };
+  const best = [...Array(Math.max(0, Math.floor((Math.max(0, ...[...trainedDates()].map(ago))) / 7) + 1))].map((_, i) => i + 2).slice(0, 104).reduce((a, k) => Math.max(a, actSum(weekData(k).l).load), 0);
+  const good = [best && c.load > best ? 'La teva setmana més forta' : '', streakStats().streak > 1 ? `${streakStats().streak} setmanes seguides` : '', tests().some(inW) ? 'Test mensual fet' : ''].filter(Boolean);
+  const feel = av(ss, 'feel'), fat = av(ss, 'fatigue'), sl = av(recs().filter(inW), 'sleep'), st = (v, n) => v ? `<div class="stat"><b>${v}</b><span>${n}</span></div>` : '';
+  gSheet(`<div class="wsum"><p class="wsd">${chDay(m)} – ${chDay(s)}</p><h2>La teva setmana</h2>
+    <div class="wsh"><b>${Math.round(c.load)}</b><span>esforç</span>${trend(c.load, q.load)}</div>
+    ${good.map(g => `<p class="wsg">${ic('star')}${g}</p>`).join('')}
+    <div class="pcols">${D.map((r, i) => `<div class="pcol"><span class="pbar">${Object.keys(TYPES).filter(t => r[t]).map(t => `<i style="height:${(r[t] / mx * 100).toFixed(1)}%;background:${ACT_COL[t]}"></i>`).join('')}</span><b>${DAY_2[i]}</b></div>`).join('')}</div>
+    ${chLeg(chTypes(l).map(t => [ACT_COL[t], TYPES[t]]))}
+    <div class="stats">${st(`${nd}<small>/7</small>`, 'dies')}${st(fmtMin(Math.round(c.min)), 'temps')}${st(c.rpe.toFixed(1), 'intensitat')}${st(feel && `${feel.toFixed(1)}<small>/5</small>`, 'sensació')}${st(fat && `${fat.toFixed(1)}<small>/10</small>`, 'fatiga')}${st(sl && `${sl.toFixed(1)}<small>/5</small>`, 'son')}</div>
+    ${bodyMap(l)}
+    <button class="primary" onclick="gClose()">Som-hi</button></div>`, 'wsheet');
+}
+function sumCheck() {
+  const wk = ymd(mondayOf(new Date()));
+  if (S.active || almS || itvRun || mp || wz || document.body.classList.contains('gopen')) return;
+  if (S.sumSeen === wk) return yearCheck();   // de resums, un per visita: primer la setmana i després l'any
+  S.sumSeen = wk; save(); if (weekData(1).l.length) weekSummary(); else yearCheck();
+}
+
+// ---------- Mapa del cos: davant i darrere, múscul per múscul, més encès com més l'has treballat ----------
+// Músculs concrets. Cada grup (dits, esquena...) es reparteix entre els seus segons l'exercici: FM_DEF si no es diu res, FM_EX si l'exercici en carrega uns de concrets
+const FM = { flex: 'Flexors dels dits', ext: 'Extensors dels dits', brr: 'Braquioradial', ma: 'Mans', bic: 'Bíceps', braq: 'Braquial', tri: 'Tríceps', da: 'Deltoide anterior', dm: 'Deltoide lateral', dp: 'Deltoide posterior', inf: 'Manegot rotador', ser: 'Serrat',
+  ts: 'Trapezi superior', tm: 'Trapezi mitjà i romboides', dor: 'Dorsal ample', rod: 'Rodó major', pec: 'Pectoral', abd: 'Recte abdominal', obl: 'Oblics', lum: 'Lumbars',
+  gm: 'Gluti major', gmi: 'Gluti mitjà', qua: 'Quàdriceps', add: 'Adductors', isq: 'Isquiotibials', bes: 'Bessons', sol: 'Soli', tib: 'Tibial anterior', per: 'Peronis', sar: 'Sartori', tfl: 'Tensor de la fàscia lata' };
+const FM_DEF = { dits: { flex: 1, ma: .5, brr: .4, ext: .35 }, esquena: { dor: 1, rod: .6, tm: .6, ts: .25 }, bracos: { bic: 1, braq: .9, tri: .3 }, core: { abd: 1, obl: .8, lum: .5 },
+  cames: { qua: 1, gm: .7, isq: .6, bes: .6, sol: .4, add: .4, gmi: .4, tib: .2, per: .2, sar: .2, tfl: .2 }, espatlles: { inf: 1, dp: .8, dm: .6, da: .5, ser: .5 }, antag: { pec: 1, tri: .6, da: .4 } };
+const FM_EX = (() => {
+  const row = { esquena: { dor: 1, tm: 1, rod: .6, ts: .3 } }, biceps = { bracos: { bic: 1, braq: .5, brr: .2 } }, tri = { bracos: { tri: 1 } }, ext = { dits: { ext: 1, brr: .4 }, antag: { ext: 1, brr: .5 }, espatlles: { ext: 1 } },
+    sq = { cames: { qua: 1, gm: .8, add: .5, isq: .4, gmi: .3, sol: .2 } }, one = { cames: { qua: 1, gm: .8, gmi: .7, add: .4, isq: .4, sol: .3, per: .3, sar: .3, tfl: .3 } }, calf = { cames: { bes: 1, sol: .7 } }, walk = { cames: { qua: .7, isq: .7, bes: 1, sol: .8, gm: .6, gmi: .5, tib: .5, per: .4, sar: .3, tfl: .4 } },
+    push = { antag: { pec: 1, tri: .7, da: .5 }, bracos: { tri: .7, pec: 1 }, espatlles: { da: 1, ser: .6 }, core: { abd: 1, obl: .4 } }, dip = { bracos: { tri: 1, pec: .4 }, antag: { pec: 1, tri: 1 }, espatlles: { da: 1 } }, press = { antag: { da: 1, dm: .8, tri: .7, ts: .3 }, espatlles: { dm: 1, da: 1 } },
+    legr = { core: { abd: 1, obl: .4 } }, side = { core: { obl: 1, lum: .4, abd: .4 }, espatlles: { dm: 1, inf: .5 } }, plank = { core: { abd: 1, obl: .6, lum: .5 }, espatlles: { da: 1, ser: 1 } };
+  return { 'Remada amb manuelles': row, 'Remada invertida': row, 'Curl de bíceps amb manuelles': biceps, 'Curl amb goma': biceps, 'Curl martell': { bracos: { braq: 1, brr: .9, bic: .6 } }, 'Fons de tríceps al banc': dip, 'Fons a la cadira': dip, 'Fons (dips)': dip, 'Extensions de tríceps amb goma': tri,
+    'Curl de canell invers': ext, 'Extensions de canell amb manuelles': ext, 'Obrir els dits contra una goma': ext, 'Pronació i supinació amb martell': { antag: { brr: 1, ext: .5, flex: .5 }, espatlles: { brr: 1 } }, 'Curl de canell': { dits: { flex: 1 } }, 'Pinça amb disc': { dits: { ma: 1, flex: .8 } }, 'Massilla per als dits': { dits: { ma: 1, flex: .8 } },
+    'Abdominals': legr, 'Hollow body': legr, 'Elevacions de cames penjat': legr, 'Elevacions de cames estirat': legr, 'Toes to bar': legr, 'L-sit': { ...legr, bracos: { tri: 1 }, espatlles: { ser: 1, da: .6 } }, 'Planxa': plank, 'Planxa lateral': side,
+    'Esquats': sq, 'Esquats a casa': sq, 'Deep squats': sq, 'Pistol squats': one, 'Zancades': one, 'Davant i darrere': one, 'Passos alts a l\'esglaó': one, 'Pont de glutis': { cames: { gm: 1, isq: .5, gmi: .3 } }, 'Elevacions de bessons': calf, 'Bessons pujant': calf, 'Correr': walk, 'Passejar 30 min': walk, 'Mobilitat de malucs': { cames: { add: 1, gmi: .8, gm: .5 } },
+    'Rotació externa amb goma': { espatlles: { inf: 1, dp: .4 } }, 'Rotació interna amb goma': { espatlles: { inf: 1, da: .4 } }, 'Face pull amb goma': { espatlles: { dp: 1, tm: .8, inf: .8 } }, 'Y-T-W amb manuelles': { espatlles: { tm: 1, dp: .9, inf: .6 } }, 'Flexions escapulars': { espatlles: { ser: 1, tm: .3 } }, 'Push-up plus': { espatlles: { ser: 1, da: .4 } },
+    'Flexions': push, 'Flexions o fons': push, 'Flexions a casa': push, 'Press banca': push, 'Press d\'espatlles amb manuelles': press, 'Flexions en pica': press,
+    'Avantbraços': { dits: { flex: 1, ext: .6 } }, 'Gat': { core: { lum: 1, abd: .4 } }, 'Quàdriceps': { cames: { qua: 1 } }, 'Papallona': { cames: { add: 1 } }, 'Obrir cames': { cames: { add: 1, isq: .6 } }, 'Isquios': { cames: { isq: 1 } } };
+})();
+// Reparteix la càrrega de cada grup (m) entre els seus músculs, segons l'exercici
+function fine(m, name, r = {}) {
+  Object.entries(m).forEach(([g, v]) => { const d = (FM_EX[name] || {})[g] || FM_DEF[g]; if (!d) return; const t = Object.values(d).reduce((a, b) => a + b, 0); Object.entries(d).forEach(([k, w]) => { r[k] = (r[k] || 0) + v * w / t; }); });
+  return r;
+}
+let mpFine = null;   // repartiment del Multipack sencer (suma 1), calculat dels seus exercicis
+function fineMp() {
+  if (mpFine) return mpFine;
+  const r = {}; MP_G.pack.ex.forEach(e => fine(spread([MP_MUSC[e.n] || {}], (e.seg ? .25 : 1) * e.s * (e.sd ? 2 : 1)), e.n, r));
+  const t = Object.values(r).reduce((a, b) => a + b, 0) || 1; Object.keys(r).forEach(k => { r[k] /= t; }); return mpFine = r;
+}
+// ---------- Mapa del cos ----------
+// art/cos.png: la làmina d'anatomia, de davant i d'esquena. A cada píxel, R / 4 = múscul (índex de COS), G = llum, ombra i línies, B = transparència
+const COS = ',flex,ext,brr,ma,bic,braq,tri,da,dm,dp,inf,ser,ts,tm,dor,rod,pec,abd,obl,lum,gm,gmi,qua,add,isq,bes,sol,tib,per,sar,tfl'.split(',');   // '' = os, pell o tendó
+// Color segons la intensitat, de menys a més respecte del múscul més treballat, amb els tons del mig barrejats
+const COS_C = [[74, 134, 200], [63, 178, 140], [240, 200, 72], [240, 142, 62], [226, 58, 46]], COS_AT = [4, 22, 46, 70, 100];
+const cosCol = v => { let i = 0; while (i < 3 && v > COS_AT[i + 1]) i++; const t = Math.max(0, Math.min(1, (v - COS_AT[i]) / (COS_AT[i + 1] - COS_AT[i]))); return COS_C[i].map((x, n) => x + (COS_C[i + 1][n] - x) * t); };
+let cosI = null, cosQ = 0;
+async function cosLoad() {
+  cosI = 1;
+  try { const i = new Image(); i.src = 'art/cos.png'; await i.decode(); const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(i, 0, 0); cosI = x.getImageData(0, 0, i.width, i.height); cosSoon(); }
+  catch { cosI = null; }   // sense connexió el primer cop: es torna a provar en repintar
+}
+// Gris = sense treballar; blau, verd, groc, taronja i vermell = cada cop més treballat. Si n'hi ha un de triat, la resta s'apaga
+function cosDraw(el) {
+  const sel = el.closest('.bmap').dataset.s || '', key = el.dataset.f + '|' + sel; if (el._k === key) return; el._k = key;
+  const f = Object.fromEntries(el.dataset.f.split(',').map(x => x.split(':'))), { width: W, height: H, data: S } = cosI, O = new ImageData(W, H), D = O.data;
+  const T = COS.map(k => (!k ? [176, 168, 152] : f[k] ? cosCol(+f[k]) : [104, 99, 92]).map(x => x * (sel && sel !== k ? .35 : 1) * 1.12 / 255));
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4, al = S[i + 2]; if (!al) continue;
+    const g = S[i + 1], a = T[S[i] >> 2], b = T[S[i + 4] >> 2] || a, c = T[S[i + W * 4] >> 2] || a, e = T[S[i + W * 4 + 4] >> 2] || a;   // mitjana amb els veïns: la vora entre dos músculs queda suau
+    for (let n = 0; n < 3; n++) D[i + n] = g * (a[n] + b[n] + c[n] + e[n]) / 4; D[i + 3] = al;
+  }
+  el.getContext('2d').putImageData(O, 0, 0);
+}
+// Pinta tots els cossos que hi hagi a la pantalla (el primer cop, quan s'ha carregat la imatge)
+function cosSoon() {
+  if (cosQ || !document.querySelector('canvas.cos')) return;
+  if (!cosI || cosI === 1) { if (!cosI) cosLoad(); return; }
+  cosQ = 1; requestAnimationFrame(() => { cosQ = 0; document.querySelectorAll('canvas.cos').forEach(cosDraw); });
+}
+// En tocar un múscul es ressalta i surt el seu nom; en tornar-lo a tocar, o fora, es treu
+document.addEventListener('click', e => {
+  const el = e.target.closest && e.target.closest('canvas.cos'); if (!el || !cosI || cosI === 1) return;
+  const r = el.getBoundingClientRect(), b = el.closest('.bmap'), k = COS[cosI.data[(Math.floor((e.clientY - r.top) / r.height * cosI.height) * cosI.width + Math.floor((e.clientX - r.left) / r.width * cosI.width)) * 4] >> 2] || '';
+  b.dataset.s = k === b.dataset.s ? '' : k; const s = b.dataset.s;
+  b.querySelector('.bmr').textContent = s ? `${FM[s]}: ${JSON.parse(b.dataset.p)[s] || 'sense treballar'}` : b.dataset.r; cosDraw(el);
+});
+function bodyMap(list) {
+  const f = {}; list.forEach(a => Object.entries(a.x || {}).forEach(([k, v]) => { f[k] = (f[k] || 0) + v; }));
+  const mx = Math.max(1, ...Object.values(f)), tot = Object.values(f).reduce((a, b) => a + b, 0) || 1, pc = k => { const v = f[k] / tot * 100; return v < 1 ? '<1 %' : Math.round(v) + ' %'; };
+  const L = Object.keys(FM).filter(k => f[k]).sort((a, b) => f[b] - f[a]); if (!L.length) return '';
+  const rd = `Més treballat: ${FM[L[0]].toLowerCase()}`;
+  return `<div class="bmap" data-r="${rd}" data-p="${esc(JSON.stringify(Object.fromEntries(L.map(k => [k, pc(k)]))))}"><p class="bmr" aria-live="polite">${rd}</p><canvas class="cos" width="1267" height="1838" data-f="${L.map(k => `${k}:${Math.round(f[k] / mx * 100)}`)}" role="img" aria-label="${L.map(k => `${FM[k]} ${pc(k)}`).join(', ')}"></canvas><p class="cosl" aria-hidden="true">Menys<i style="background:linear-gradient(90deg,${COS_C.map((c, i) => `rgb(${c}) ${i * 25}%`)})"></i>Més</p></div>`;
+}
+
+// ---------- Resum de l'any: surt sol un cop entre el 28 de desembre i el 31 de gener, i sempre es pot obrir des de Gràfiques ----------
+const yearActs = y => acts(ago(`${y}-12-31`), ago(`${y}-01-01`) + 1);
+const yearNow = () => { const d = new Date(), y = d.getFullYear(); return d.getMonth() === 0 && d.getDate() < 32 && yearActs(y - 1).length ? y - 1 : y; };   // al gener, encara el de l'any passat
+function yearSummary(y = yearNow()) {
+  const l = yearActs(y); if (!l.length) return toast(`Encara no hi ha entrenos del ${y}`);
+  const p = yearActs(y - 1), c = actSum(l), days = [...new Set(l.map(a => a.date))].sort(), ms = muscSum(l);
+  const top = k => { const r = {}; l.forEach(a => { const x = k(a); r[x] = (r[x] || 0) + a.load; }); return Object.entries(r).sort((a, b) => b[1] - a[1])[0]; };
+  const M = [...Array(12)].map((_, i) => l.filter(a => +a.date.slice(5, 7) === i + 1)), L = M.map(x => actSum(x).load), mx = Math.max(1, ...L), bm = L.indexOf(Math.max(...L));
+  const wk = top(a => ymd(mondayOf(new Date(a.date + 'T00:00:00')))), dy = top(a => a.date), lg = l.reduce((a, b) => b.min > a.min ? b : a);
+  const ws = [...new Set(days.map(d => ymd(mondayOf(new Date(d + 'T00:00:00')))))].map(ago); let run = 0, best = 0; ws.forEach((w, i) => { run = i && ws[i - 1] - w === 7 ? run + 1 : 1; best = Math.max(best, run); });
+  const mt = Object.entries(ms).sort((a, b) => b[1] - a[1])[0], T = tests().filter(t => t.date.slice(0, 4) === String(y)).sort(byDate);
+  const row = (k, v, s) => `<div class="pf-row"><span>${k}</span><b>${v}${s ? ` <small>${s}</small>` : ''}</b></div>`;
+  const tst = TESTS.map(t => { const v = T.filter(x => x[t.k]).map(x => x[t.k]); return v.length > 1 ? row(t.n.replace(/ màxim.*/, ''), `${v[0]} → ${v[v.length - 1]}`, t.u) : ''; }).join('');
+  const act = Object.keys(TYPES).filter(t => l.some(a => a.type === t));
+  gSheet(`<div class="wsum ysum"><h2>El teu ${y}</h2>
+    <div class="wsh"><b>${gFmt(Math.round(c.load))}</b><span>esforç</span>${trend(c.load, actSum(p).load)}</div>
+    <div class="stats"><div class="stat"><b>${days.length}</b><span>dies</span></div><div class="stat"><b>${Math.round(c.min / 60)}<small> h</small></b><span>temps</span></div><div class="stat"><b>${c.n}</b><span>entrenos</span></div></div>
+    <div class="chc"><h3>Mes a mes</h3><p class="chr" aria-live="polite">Millor mes: ${MONTHS[bm].toLowerCase()} (${gFmt(Math.round(L[bm]))})</p>
+      <div class="chbars cols ymon" style="--n:12">${M.map((x, i) => { const t = `${MONTHS[i]}: ${L[i] ? `${gFmt(Math.round(L[i]))} · ${chMin(actSum(x).min)}` : '—'}`;
+        return `<button class="chb" data-t="${t}" aria-label="${t}"><span>${act.map(k => { const v = actSum(x.filter(a => a.type === k)).load; return v ? `<i style="height:${(v / mx * 100).toFixed(1)}%;background:${ACT_COL[k]}"></i>` : ''; }).join('')}</span><small>${MONTHS[i][0]}</small></button>`; }).join('')}</div>${chLeg(act.map(t => [ACT_COL[t], TYPES[t]]))}</div>
+    ${mt ? `<h3>El teu cos</h3>${bodyMap(l)}` : ''}
+    <h3>Rècords</h3>
+    ${mt ? row('Múscul més treballat', MUSC.find(m => m[0] === mt[0])[1]) : ''}${row('Setmana més forta', gFmt(Math.round(wk[1])), chDay(wk[0]))}${row('Dia més fort', gFmt(Math.round(dy[1])), chDay(dy[0]))}${row('Entreno més llarg', chMin(lg.min), chDay(lg.date))}${row('Setmanes seguides', best)}
+    ${tst ? `<h3>Test mensual</h3>${tst}` : ''}
+    <button class="primary" onclick="gClose()">Som-hi</button></div>`, 'wsheet');
+}
+const chYear = () => { const y = yearNow(); return yearActs(y).length ? `<button class="ybtn" onclick="yearSummary()"><span>El teu ${y}</span>${ic('right')}</button>` : ''; };
+// Comprova si toca ensenyar-lo sol
+function yearCheck() {
+  const d = new Date(), m = d.getMonth(), y = m === 11 && d.getDate() >= 28 ? d.getFullYear() : m === 0 ? d.getFullYear() - 1 : 0;
+  if (!y || S.yearSeen === y) return;
+  S.yearSeen = y; save(); if (yearActs(y).length) yearSummary(y);
+}
+
 // ---------- Gacha d'esferes ----------
 // 100 esferes, cada una diferent. La probabilitat baixa de forma geomètrica i es calcula perquè l'última sigui exactament
 // 1 entre 10.000.000. Com més rara, més espectacular: brillantor, aures, anells, raigs, estels, nuclis i ones.
@@ -2453,7 +2738,7 @@ function profileFx() {
   f.innerHTML = '<i class="pf-glow"></i><i class="pf-rays"></i>' + (ti >= 7 ? '<i class="pf-neb"></i><i class="pf-stars"></i>' : '') + (ti >= 8 ? '<i class="pf-wave"></i><i class="pf-wave w2"></i>' : '');
   document.body.appendChild(f); document.body.classList.add('pfx-on');
 }
-const ORB_GLYPHS ='火水木金土風雷氷光闇星月日龍鳳花雪夢心力命';   // símbol gravat dins de les esferes (a partir de "rar")
+const ORB_GLYPHS ='✦✧✶❖◈◆☽✷△✺✵◇✹⬡✸▽◉';   // símbol gravat dins de les esferes (a partir de "rar")
 // Una esfera: color propi (tonalitat segons el número) i capes d'efectes que s'acumulen amb la raresa.
 // mode 'live' = animada; 'still' = fixa (llistes). 'locked' = silueta d'una esfera que encara no tens.
 function orbHtml(i, size = 64, mode = 'still') {
@@ -2495,7 +2780,7 @@ function viewGacha() {
   const n = gOwned(), dev = gDev(), pct = Math.round(n / GORBS.length * 100);
   return `<div class="card gacha">
     <i class="gglow" aria-hidden="true"></i>
-    <div class="cardhead"><h2>Gacha d'esferes</h2><span class="gkan" lang="ja" aria-hidden="true">運</span></div>
+    <div class="cardhead"><h2>Gacha d'esferes</h2><span class="gkan" aria-hidden="true">${ic('star')}</span></div>
     <div class="gside">
       <div class="gcover"><img src="art/gacha.png" alt="" loading="lazy"></div>
       <div class="gtxt"><div class="gtok"><b>${dev ? '∞' : gAvail()}</b><span>tirades</span></div>${gLuckBar()}</div></div>
@@ -2510,6 +2795,7 @@ function gSheet(html, cls = '', style = '') {
   s.className = 'gsheet ' + cls; s.setAttribute('style', style); s.innerHTML = html; s.hidden = false; document.body.classList.add('gopen');
   // Durant la cinemàtica es deixa de pintar la resta de l'app (queda tapada): menys feina per al mòbil
   document.body.classList.toggle('gwishing', cls === 'wish');
+  cosSoon();
   return s;
 }
 function gTimersOff() { if (gW && gW.timers) gW.timers.forEach(clearTimeout); }
@@ -2520,7 +2806,7 @@ let gW = null;
 // Cinemàtica de la tirada. Capes (de fons a primer pla): cel, estels amb profunditat, gran kanji, pètals, cercle màgic que es dibuixa,
 // canal de línies de velocitat, nucli d'energia que creix a cada impacte, meteors del color de cada tirada, ones d'impacte,
 // punts de progrés (un per tirada) i, segons la millor esfera, trons, feix de llum, ones de xoc i vinyeta. Res no diu quina esfera és.
-const W_RUNES = '運命星月火水木金土龙光';
+const W_RUNES = '✦◆☽✶◈△✷❖▽✺✵◇';
 function gStarsShadow(n, big) {
   return [...Array(n)].map(() => `${(gRand() * 100).toFixed(1)}vw ${(gRand() * 100).toFixed(1)}vh 0 ${(gRand() * (big ? 1.2 : .6)).toFixed(1)}px rgba(255,255,255,${(.35 + gRand() * .65).toFixed(2)})`).join(',');
 }
@@ -2577,7 +2863,7 @@ function gWishStart(res) {
     <div class="wsky"></div>
     <div class="wtints" aria-hidden="true">${[...Array(best)].map((_, k) => `<i style="--tc:${k + 1 === 9 ? '#ffffff' : G_TIERS[k + 1][2]}"></i>`).join('')}</div>
     <div class="wst s1" style="box-shadow:${gStarsShadow(30)}"></div><div class="wst s2" style="box-shadow:${gStarsShadow(20)}"></div><div class="wst s3" style="box-shadow:${gStarsShadow(10, true)}"></div>
-    <div class="wkan" lang="ja" aria-hidden="true">運</div>
+    <div class="wkan" aria-hidden="true">✦</div>
     <div class="wpet" aria-hidden="true">${petals}</div>
     ${best >= 7 ? `<div class="waur" aria-hidden="true" style="--a1:${G_TIERS[best - 1][2]};--a2:${best === 9 ? '#ff9ad0' : G_TIERS[best][2]}"><i></i><i></i></div>` : ''}
     ${cosmos ? `<div class="wcos" aria-hidden="true">${cosmos}</div>` : ''}
@@ -2849,7 +3135,7 @@ function fitRead(v, p, f, le) {
 function fitParse(buf) {
   const v = new DataView(buf);
   if (buf.byteLength < 14 || v.getUint32(8, true) !== 0x5449462E) throw new Error('No és un fitxer FIT');
-  const hs = v.getUint8(0), end = Math.min(buf.byteLength - 2, hs + v.getUint32(4, true)), defs = {}, out = { sessions: [], hr: [] };
+  const hs = v.getUint8(0), end = Math.min(buf.byteLength - 2, hs + v.getUint32(4, true)), defs = {}, out = { sessions: [], hr: [], splits: [] };
   let pos = hs;
   while (pos < end) {
     const h = v.getUint8(pos++);
@@ -2870,13 +3156,16 @@ function fitParse(buf) {
     for (const f of def.fields) { msg[f.num] = fitRead(v, pos, f, def.le); pos += f.size; }
     pos += def.devSize;
     if (def.gnum === 18) out.sessions.push(msg);
+    else if (def.gnum === 312 && msg[0] === 9 && (msg[70] != null || msg[71] != null)) out.splits.push([msg[70] ?? -1, msg[71] !== 2]);   // via: grau i si s'ha completat (2 = intent)
     else if (def.gnum === 20 && msg[3] != null && msg[253] != null) out.hr.push([msg[253], msg[3]]);
   }
   return out;
 }
-// Una sessió de l'app a partir d'una sessió del FIT. Esport 31 = escalada de roca, 28 = alpinisme.
+// Una sessió de l'app a partir d'una sessió del FIT. Esport 31 = escalada, 28 = alpinisme; subesport 68 = escalada interior, 69 = bloc.
+// Els camps de les vies (missatge 312) no són a la documentació de Garmin: surten del que ha trobat la comunitat
+const isClimbFit = s => s[5] === 31 || s[5] === 28 || s[6] === 68 || s[6] === 69;
 function fitSessions(buf) {
-  const { sessions, hr } = fitParse(buf);
+  const { sessions, hr, splits } = fitParse(buf);
   return sessions.map(s => {
     const t0 = s[2] != null ? s[2] : s[253]; if (t0 == null) return null;
     const secs = (s[7] != null ? s[7] : s[8] || 0) / 1000, mins = Math.max(1, Math.round(secs / 60));
@@ -2884,7 +3173,7 @@ function fitSessions(buf) {
     for (let i = 0; i < B; i++) { const sl = pts.slice(Math.floor(i * pts.length / B), Math.floor((i + 1) * pts.length / B)); hrs.push(Math.round(sl.reduce((a, p) => a + p[1], 0) / sl.length)); }
     return {
       id: Date.now() + Math.floor(Math.random() * 1e6), fitId: t0, date: ymd(new Date((t0 + FIT_EPOCH) * 1000)),
-      type: s[5] === 31 || s[5] === 28 ? 'escalada' : 'gym', climbs: [], exercises: [], duration: mins, rpe: 5, fatigue: 5,
+      type: isClimbFit(s) ? 'escalada' : 'gym', routes: isClimbFit(s) ? splits.map(x => [...x, s[6] === 68 ? 'autos' : 'bloc']) : [], climbs: [], exercises: [], duration: mins, rpe: 5, fatigue: 5,
       garmin: { avg: s[16] || null, max: s[17] || null, kcal: s[11] || null, hrs }
     };
   }).filter(Boolean);
@@ -2909,29 +3198,108 @@ async function unzipFit(buf) {
   }
   return out;
 }
-let impMsg = '';
+let impMsg = '', impQ = null;   // impQ: sessions llegides que esperen saber quin color és cada grau del rellotge
+// Grau del rellotge: el número intern de Garmin (-1 = sense grau). No se sap quin número és cada V, així que s'ensenya a quines vies surt, en l'ordre que les has fet
+const wgVies = (l, c) => { if (l.length > 1) { const n = l.reduce((a, s) => a + s.routes.filter(x => x[0] === c).length, 0); return `${n} ${n === 1 ? 'via' : 'vies'}`; }
+  const v = []; l[0].routes.forEach((x, i) => { if (x[0] === c) v.push(i + 1); }); return `${v.length === 1 ? 'Via' : 'Vies'} ${v.join(', ')}`; };
 async function importFit(files) {
-  let added = 0, dup = 0, bad = 0;
+  let dup = 0, bad = 0; const l = [];
   for (const f of files) {
     try {
       const buf = await f.arrayBuffer(), isZip = new Uint8Array(buf, 0, 2).join() === '80,75';
       for (const b of isZip ? await unzipFit(buf) : [buf])
         for (const s of fitSessions(b)) {
-          if (S.sessions.some(x => x.fitId === s.fitId)) dup++;
-          else { S.sessions.push(s); added++; }
+          if ([...S.sessions, ...l, S.active || {}].some(x => x.fitId === s.fitId)) dup++; else l.push(s);
         }
     } catch { bad++; }
   }
-  S.sessions.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-  save();
-  impMsg = `${added} ${added === 1 ? 'sessió importada' : 'sessions importades'}` + (dup ? ` · ${dup} ja hi eren` : '') + (bad ? ` · ${bad} ${bad === 1 ? 'fitxer no vàlid' : 'fitxers no vàlids'}` : '');
-  render();
+  impTake(l, dup, bad);
+}
+// Sessions llegides d'un fitxer o d'intervals.icu: si hi ha graus nous, primer demana quin color són
+function impTake(l, dup = 0, bad = 0) {
+  impMsg = [dup ? `${dup} ja hi eren` : '', bad ? `${bad} ${bad === 1 ? 'fitxer no vàlid' : 'fitxers no vàlids'}` : ''].filter(Boolean).join(' · ');
+  impQ = l; const seen = S.wg || {}, codes = [...new Set(l.flatMap(s => s.routes.map(x => x[0])))].sort((x, y) => x - y);
+  if (!codes.some(c => !seen[c])) return impSave();
+  gSheet(`<div class="gbox wgb"><h2>Quin color és?</h2><p class="muted">Del més fàcil al més difícil</p>${codes.map(c => `<label class="wgr"><b>${wgVies(l, c)}</b><select id="wg-${c}">${GRADES.map((g, i) => `<option ${g === (seen[c] || GRADES[Math.max(0, Math.min(GRADES.length - 1, c - codes.find(x => x >= 0)))]) ? 'selected' : ''}>${g}</option>`).join('')}</select></label>`).join('')}
+    <button class="primary" onclick="impGrades()">Importar</button></div>`);
+}
+function impGrades() {
+  S.wg = S.wg || {}; document.querySelectorAll('.wgr select').forEach(e => S.wg[e.id.slice(3)] = e.value);
+  gClose(); impSave();
+}
+function impSave() {
+  const l = impQ || []; impQ = null; icuSeen(l.map(s => s.icu)); l.forEach(s => delete s.icu);
+  l.forEach(s => {   // els intents fallits just abans de completar el mateix grau fan que no sigui flash
+    let miss = 0, last = null, tries = 0;
+    s.routes.forEach(([c, ok, style]) => { if (c !== last) miss = 0; last = c;
+      if (!ok) { miss++; tries++; return; }
+      s.climbs.push({ grade: S.wg[c], style, result: miss ? 'noflash' : 'flash', first: false }); miss = 0; last = null; });
+    if (tries) s.garmin.tries = tries; delete s.routes;
+  });
+  const s = l[0];
+  if (l.length === 1 && s.type === 'escalada' && !S.active) {   // una sola sessió d'escalada: s'obre la pantalla d'acabar per revisar-la
+    const st = (s.fitId + FIT_EPOCH) * 1000;
+    S.active = { id: s.id, fitId: s.fitId, date: s.date, start: st, endAt: st + s.duration * 60000, last: Date.now(), watch: true, fin: true, type: 'escalada', climbs: s.climbs, exercises: [], warmup: null, garmin: s.garmin };
+    impMsg = ''; save(); go('session'); return;
+  }
+  S.sessions.push(...l); S.sessions.sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : y.id - x.id)); save();
+  impMsg = [`${l.length} ${l.length === 1 ? 'sessió importada' : 'sessions importades'}`, impMsg].filter(Boolean).join(' · ');
+  render(); toast(impMsg);
+}
+// ---------- Garmin automàtic: intervals.icu rep les activitats del Garmin i Climb les hi agafa en obrir-se ----------
+// La clau es guarda a part de les dades perquè no surti mai a les còpies de seguretat. { key, from: dia de connexió, seen: activitats ja mirades }
+const ICU_KEY = 'climb-icu', ICU = 'https://intervals.icu/api/v1/';
+let icuBusy = false, icuT = 0, icuMsg = '';
+const icu = () => { try { return JSON.parse(localStorage.getItem(ICU_KEY)); } catch { return null; } };
+function icuSeen(ids) { const c = icu(); ids = ids.filter(Boolean); if (!c || !ids.length) return; c.seen = [...new Set([...c.seen, ...ids])].slice(-300); localStorage.setItem(ICU_KEY, JSON.stringify(c)); }
+async function icuGet(key, path) {
+  const res = await fetch(ICU + path, { headers: { Authorization: 'Basic ' + btoa('API_KEY:' + key) }, cache: 'no-store' });
+  if (!res.ok) throw Object.assign(new Error('icu'), { st: res.status });
+  return res;
+}
+const icuErr = e => e.st === 401 || e.st === 403 ? 'La clau no és vàlida' : e.st === 429 ? 'Massa peticions, torna-ho a provar més tard' : 'No s\'ha pogut connectar';
+async function icuConnect() {
+  const key = $('icukey').value.trim(); if (!key || icuBusy) return;
+  if (!/^[\x21-\x7e]+$/.test(key)) { icuMsg = 'La clau no és vàlida'; render(); return; }
+  icuBusy = true; icuMsg = 'Connectant…'; render();
+  try { await icuGet(key, `athlete/0/activities?oldest=${today()}&newest=${today()}`); localStorage.setItem(ICU_KEY, JSON.stringify({ key, from: today(), seen: [] })); icuMsg = ''; }
+  catch (e) { icuMsg = icuErr(e); }
+  icuBusy = false; render(); if (icu()) icuSync(true);
+}
+function icuOff() { localStorage.removeItem(ICU_KEY); icuMsg = ''; render(); }
+const icuFree = () => !(S.active || almS || itvRun || mp || wz || document.body.classList.contains('gopen'));
+async function icuSync(manual) {
+  const c = icu(); if (!c || icuBusy || !icuFree() || (!manual && Date.now() - icuT < 5 * 60e3)) return;
+  icuBusy = true; icuT = Date.now(); if (manual) { icuMsg = 'Mirant…'; render(); }
+  const l = []; let err = '';
+  try {
+    const old = new Date(Date.now() - 14 * 864e5), from = c.from > ymd(old) ? c.from : ymd(old);
+    const acts = await (await icuGet(c.key, `athlete/0/activities?oldest=${from}&newest=${today()}`)).json();
+    for (const x of acts) {
+      if (!x.id || c.seen.includes(x.id)) continue;
+      if (x.file_type && x.file_type !== 'fit') { icuSeen([x.id]); continue; }
+      let buf; try { buf = await (await icuGet(c.key, `activity/${encodeURIComponent(x.id)}/file`)).arrayBuffer(); } catch (e) { if (e.st === 404) { icuSeen([x.id]); continue; } throw e; }
+      let ss = [];
+      try {
+        if (new Uint8Array(buf, 0, 2).join() === '31,139') buf = await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+        ss = fitSessions(buf).filter(s => s.type === 'escalada' && ![...S.sessions, ...l].some(y => y.fitId === s.fitId));   // només l'escalada
+      } catch { /* fitxer il·legible: no es torna a provar */ }
+      if (ss.length) ss.forEach(s => { s.icu = x.id; l.push(s); }); else icuSeen([x.id]);
+    }
+  } catch (e) { err = icuErr(e); }
+  icuBusy = false; icuMsg = err || (manual && !l.length ? 'Cap escalada nova' : '');
+  if (l.length && icu() && icuFree()) impTake(l); else if (manual || tab === 'profile') render();
 }
 function setSessRpe(i, n) { S.sessions[i].rpe = n; save(); render(); }
 function viewGarmin() {
-  return `<div class="card"><h2>Garmin</h2>
+  const on = icu();
+  return `<div class="card"><h2>Rellotge Garmin</h2>
+    ${on ? `<div class="pf-row"><span>Automàtic</span><b><button class="small" onclick="icuSync(true)">Mira ara</button><button class="small" onclick="icuOff()">Desconnecta</button></b></div>`
+      : `<label for="icukey">Clau d'intervals.icu</label><div class="icur"><input id="icukey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="primary" onclick="icuConnect()">Connecta</button></div>`}
+    ${icuMsg ? `<p class="imp">${icuMsg}</p>` : ''}
+    <label>A mà</label>
     <p class="muted" style="margin:0 0 8px">Garmin Connect web → activitat → ⋯ → Exportar original → tria el .zip o .fit</p>
-    <button class="primary" style="width:100%" onclick="$('fitfile').click()">Importar activitats</button>
+    <button style="width:100%" onclick="$('fitfile').click()">Importar activitats</button>
     <input id="fitfile" type="file" accept=".fit,.zip" multiple style="display:none" onchange="importFit(this.files)">
     ${impMsg ? `<p class="imp">${impMsg}</p>` : ''}
   </div>`;
@@ -2944,7 +3312,7 @@ function garminRow(s, i) {
     const lo = Math.min(...h), hi = Math.max(...h), vr = hi - lo || 1;
     spark = `<svg class="hrchart" viewBox="0 0 300 46" preserveAspectRatio="none" role="img" aria-label="Pulsacions durant la sessió"><polyline points="${h.map((x, k) => `${(k / (h.length - 1) * 300).toFixed(1)},${(42 - (x - lo) / vr * 38).toFixed(1)}`).join(' ')}" fill="none" stroke="var(--accent-soft)" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;
   }
-  return `<p style="margin:0"><span class="tag">Garmin</span> ${g.avg ? `<span class="tag warn">♥ ${g.avg}${g.max ? ` / ${g.max}` : ''}</span> ` : ''}${g.kcal ? `<span class="tag">${g.kcal} kcal</span>` : ''}</p>${spark}
+  return `<p style="margin:0"><span class="tag">Garmin</span> ${g.avg ? `<span class="tag warn">♥ ${g.avg}${g.max ? ` / ${g.max}` : ''}</span> ` : ''}${g.kcal ? `<span class="tag">${g.kcal} kcal</span> ` : ''}${g.tries ? `<span class="tag">${g.tries} ${g.tries === 1 ? 'intent' : 'intents'}</span>` : ''}</p>${spark}
     <label style="margin-top:8px">Esforç</label>${slider('rpe-' + i, s.rpe || 5, `S.sessions[${i}].rpe=+this.value;save()`, 'render()')}`;
 }
 
@@ -3007,7 +3375,7 @@ function undoImport() {
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   const hadController = !!navigator.serviceWorker.controller;
   let updatePending = false;
-  const idle = () => !S.active && !picking && !wz && !itvRun && !mp && !almS && !document.body.classList.contains('gopen');
+  const idle = () => !testOpen && !S.active && !picking && !wz && !itvRun && !mp && !almS && !document.body.classList.contains('gopen');
   const tryReload = () => { if (updatePending && idle()) location.reload(); };
   navigator.serviceWorker.register('sw.js').then(reg => {
     const check = () => reg.update().catch(() => {}); check();
@@ -3018,6 +3386,36 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) { updatePending = true; tryReload(); } });
   setInterval(tryReload, 60 * 1000);
 }
-idleCheck(); dailyCopy();
+// ---------- Sessió que arriba del rellotge (garmin/): el rellotge obre l'app amb #w=1.inici.segons.vies.pols mitjà.màxim.gràfica.control ----------
+// Vies: 3 lletres cada una (grau en base 36, estil b/a, resultat f/s/n). S'obre la pantalla d'acabar perquè la revisis i la desis
+function watchParse(t) {
+  const p = t.split('.'), body = p.slice(0, 7).join('.'), sum = [...body].reduce((a, c) => a + c.charCodeAt(0), 0) % 9973;
+  if (p.length !== 8 || p[0] !== '1' || +p[7] !== sum) return null;
+  const st = +p[1], du = +p[2], now = Date.now() / 1000; if (!(st > 1.6e9 && st < now + 300 && du > 0 && du <= 86400)) return null;
+  const climbs = (p[3].match(/.../g) || []).map(c => ({ grade: GRADES[parseInt(c[0], 36)], style: { b: 'bloc', a: 'autos' }[c[1]], result: { f: 'flash', s: 'semiflash', n: 'noflash' }[c[2]], first: false })).filter(c => c.grade && c.style && c.result);
+  const hr = v => v > 29 && v < 241 ? v : null, hrs = (p[6].match(/../g) || []).slice(0, 120).map(x => parseInt(x, 16)).filter(hr);
+  return { st: st * 1000, du, climbs, garmin: hr(+p[4]) ? { avg: hr(+p[4]), max: hr(+p[5]), kcal: null, hrs } : null };
+}
+function watchIn() {
+  const m = /[#?&]w=([0-9a-z.]+)/i.exec(location.hash + location.search); if (!m) return false;
+  history.replaceState(null, '', location.pathname);
+  const w = watchParse(m[1]); if (!w) { toast('No s\'ha pogut llegir la sessió del rellotge'); return false; }
+  if (S.sessions.some(s => s.id === w.st) || (S.active && S.active.id === w.st)) { toast('Aquesta sessió ja la tens'); return false; }
+  if (S.active) {   // ja n'hi ha una en marxa al mòbil: la del rellotge es desa directament
+    S.sessions.push({ id: w.st, date: ymd(new Date(w.st)), type: 'escalada', warmup: null, climbs: w.climbs, exercises: [], duration: Math.max(1, Math.round(w.du / 60)), rpe: 5, fatigue: 5, ...(w.garmin ? { garmin: w.garmin } : {}) });
+    S.sessions.sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : y.id - x.id)); save(); toast('Sessió del rellotge desada'); return false;
+  }
+  S.active = { id: w.st, date: ymd(new Date(w.st)), start: w.st, endAt: w.st + w.du * 1000, last: Date.now(), watch: true, fin: true, type: 'escalada', climbs: w.climbs, exercises: [], warmup: null, ...(w.garmin ? { garmin: w.garmin } : {}) };
+  save(); toast('Sessió del rellotge rebuda'); return true;
+}
+window.addEventListener('hashchange', () => { if (watchIn()) go('session'); });
+// Si l'app és oberta en dos llocs alhora (pestanya i icona), l'una agafa el que desa l'altra
+window.addEventListener('storage', e => { if (e.key === KEY && e.newValue && !itvRun && !mp) { S = load(); render(); } });
+
+idleCheck(); dailyCopy(); watchIn();
+if (!S.testDay) { S.testDay = Math.min(26, new Date().getDate()); save(); }
 go(S.active ? 'session' : 'home');
-setInterval(() => { remindCheck(); homeRemind(); }, 30000); remindCheck();
+setInterval(() => { remindCheck(); homeRemind(); testRemind(); }, 30000); remindCheck(); testRemind(); testSync();
+setTimeout(icuSync, 2500); document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(icuSync, 2500); });
+setTimeout(sumCheck, 1500);   // deixa temps a l'alarma: si està sonant, el resum espera
+document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(sumCheck, 1500); });
