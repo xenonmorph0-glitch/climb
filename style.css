@@ -1767,3 +1767,50 @@ nav#tabs.wave button svg, nav#tabs.wave button span { animation: none; }
 .wgz { display: flex; gap: 2px; height: 10px; margin-top: 10px; } .wgz i { min-width: 3px; border-radius: 3px; }
 .wgc .chrow { grid-template-columns: 84px 1fr 92px; }
 .wellc .stats { margin-top: 10px; } .wellc .stat { padding: 12px 4px; } .wellc .stat b { font-size: 20px; white-space: nowrap; }
+/* ---------- Repàs visual: menys marcs, cantonades suaus i un sol estil de caselles ---------- */
+:root { --r: 14px; --line: #2e2a26; }
+.card, .hero { border-radius: 20px; }
+.card { padding: 18px; margin-bottom: 14px; border-color: rgba(255, 255, 255, .06); }
+.hero { margin-bottom: 14px; }
+.card > h2::after { content: none; }
+.card h2 { letter-spacing: .12em; }
+.stat, .card:has(> .rings) .stat { background: rgba(255, 255, 255, .035); border: 0; box-shadow: none; border-radius: 14px; }
+.stat span, .ring small { letter-spacing: .05em; }
+.tag { border-radius: 99px; padding: 4px 11px; font-weight: 700; }
+.tag.ok { background: rgba(76, 175, 125, .18); color: #7fdcab; } .tag.warn { background: rgba(242, 193, 78, .16); color: #f2cf7e; } .tag.bad { background: rgba(224, 85, 85, .18); color: #ff9c94; }
+.tag .ic:first-child { margin: 0 6px 0 0; }
+.focus .stats.tot { gap: 0; margin: 2px 0 4px; } .focus .stats.tot .stat { background: none; border-radius: 0; padding: 4px 6px; } .focus .stats.tot .stat + .stat { border-left: 1px solid rgba(255, 255, 255, .08); }
+.focus .stats.tot .stat b { font-size: 28px; } .achips { justify-content: center; }
+.cal-day { border-radius: 12px; } .cal-key .k { border-radius: 4px; } .cal-key .k:not(:first-child) { margin-left: 10px; }
+.stats:not(.tot) { grid-template-columns: repeat(auto-fit, minmax(86px, 1fr)); }
+button > .ic:first-child:not(:only-child) { margin-right: 8px; }
+.hero .start { text-transform: none; letter-spacing: 0; font-size: 17px; }
+.hero.b-history .big { max-width: 44%; font-size: 30px; }
+.hero.b-profile .pf-days i:not(.on) { display: none; }
+/* Com estàs */
+.wsl { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; }
+.wsl b { display: block; font-size: 44px; font-weight: 800; line-height: 1; letter-spacing: -.03em; white-space: nowrap; font-variant-numeric: tabular-nums; } .wsl b small { font-size: 18px; color: var(--muted); letter-spacing: 0; }
+.wsl span, .wmt span { display: block; margin-top: 5px; font-size: 12px; color: var(--muted); }
+.wnit { display: flex; gap: 6px; height: 76px; flex: 1; max-width: 170px; } .wnit i { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; font-style: normal; } .wnit u { width: 100%; max-width: 14px; border-radius: 99px; opacity: .45; text-decoration: none; } .wnit i:last-child u { opacity: 1; } .wnit .no u { background: var(--line) !important; opacity: 1; }
+.wnit i { height: 100%; } .wnit small { flex: none; margin-top: 5px; font-size: 10px; color: var(--muted); } .wnit i:last-child small { color: var(--text); font-weight: 700; }
+.wmt { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 14px 6px; margin-top: 16px; padding-top: 14px; border-top: 1px solid rgba(255, 255, 255, .07); } .wmt:nth-child(2) { margin-top: 0; padding-top: 0; border: 0; }
+.wmt > div { text-align: center; } .wmt b { font-size: 21px; font-weight: 800; line-height: 1.1; white-space: nowrap; font-variant-numeric: tabular-nums; } .wmt b small { font-size: 12px; color: var(--muted); }
+.pastbtn .ic:first-child { margin: 0 8px 0 0 !important; }
+.pf-hint { font-size: 13px; }
+.stats:has(> .stat:nth-child(4):last-child) { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+.wmt { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px 0; } .wmt > div { flex: 0 0 calc(100% / var(--n)); min-width: 0; }
+.wkp { padding: 0; background: none; box-shadow: none; }
+/* El nom del múscul flota a sobre del dibuix només quan se'n toca un */
+.bmap { position: relative; } .bmr { position: absolute; z-index: 1; top: 0; left: 50%; transform: translateX(-50%); padding: 5px 13px; border-radius: 99px; background: #2a2623; font-size: 14px; white-space: nowrap; pointer-events: none; } .bmr:empty { display: none; }
+.tr.dn { color: #ff7a66; background: rgba(224, 85, 85, .16); }
+/* Efecte del son i del pols */
+.efl { margin: 10px 0 4px; font-size: 12px; color: var(--muted); } .ef2 .chbars { height: 92px; } .ef2 .chbars:first-of-type small:empty { display: none; }
+.efd { display: grid; gap: 12px; } .efd > div { display: grid; grid-template-columns: 72px 1fr 42px; align-items: center; gap: 10px; } .efd span { position: relative; height: 16px; background: linear-gradient(90deg, transparent calc(50% - .5px), rgba(255, 255, 255, .25) 0, rgba(255, 255, 255, .25) calc(50% + .5px), transparent 0); } .efd u { position: absolute; top: 2px; bottom: 2px; border-radius: 5px; } .efd em { font-style: normal; font-weight: 700; text-align: right; }
+/* Botó de començar: les taques de color floten a poc a poc, cadascuna pel seu camí (només transform: no gasta gaire bateria) */
+.hero .start { background: #14110f; isolation: isolate; }
+.hero .start::before, .hero .start::after { content: ''; position: absolute; z-index: -1; inset: -70% -25%; width: auto; pointer-events: none; transform: none; will-change: transform; }
+.hero .start::before { background: radial-gradient(ellipse 26% 42% at 30% 38%, rgba(242, 193, 78, .85), transparent), radial-gradient(ellipse 22% 38% at 78% 60%, rgba(236, 228, 211, .32), transparent); animation: lavaA 11s ease-in-out infinite alternate; }
+.hero .start::after { background: radial-gradient(ellipse 32% 48% at 62% 66%, rgba(240, 104, 76, .95), transparent), radial-gradient(ellipse 34% 46% at 20% 36%, rgba(208, 58, 35, .9), transparent); animation: lavaB 8s ease-in-out infinite alternate; }
+@keyframes lavaA { from { transform: translate(-8%, -6%) scale(1); } 50% { transform: translate(18%, 12%) scale(1.15); } to { transform: translate(38%, -4%) scale(.95); } }
+@keyframes lavaB { from { transform: translate(14%, 6%) scale(1.1); } 50% { transform: translate(-8%, -14%) scale(1); } to { transform: translate(-26%, 8%) scale(1.2); } }
+@media (prefers-reduced-motion: reduce) { .hero .start::before { animation: none; } }

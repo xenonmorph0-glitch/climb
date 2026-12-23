@@ -1165,7 +1165,7 @@ function viewCharts() {
   const B = chBuckets(), all = acts(0, B.R * 2).map(a => ({ ...a, g: ago(a.date) })), A = all.filter(a => a.g < B.R), Q = all.filter(a => a.g >= B.R);
   const seg = `<div class="seg chrange">${[[30, '30 dies'], [91, '3 mesos'], [366, '1 any']].map(([v, n]) => `<button class="${chR === v ? 'on' : ''}" aria-pressed="${chR === v}" onclick="chR=${v};render()">${n}</button>`).join('')}</div>`;
   if (!A.length) return seg + `<div class="card"><div class="empty">${eyeSvg()}Encara no hi ha entrenaments</div></div>` + viewProgress();
-  return chYear() + seg + chEvo(A, Q, B) + chAcum(A, Q, B) + chHeat() + chCard('Mapa del cos', bodyMap(A)) + chRadar(A, Q) + chMuscRows(A, B) + chDonut(A) + chWeekday(A, B) + chIntens(A) + chBalance() + chScatter(A) + chHr() + chWatch(B) + chWell(B) + chFeel() + chFocus(B) + chFatigue() + chPain(B) + chSleep() + chHome(B) + chReps() + chTests() + chRecords() + viewProgress();
+  return chYear() + seg + chEvo(A, Q, B) + chAcum(A, Q, B) + chEffect(B) + chHeat() + chCard('Mapa del cos', bodyMap(A)) + chRadar(A, Q) + chMuscRows(A, B) + chDonut(A) + chWeekday(A, B) + chIntens(A) + chBalance() + chScatter(A) + chHr() + chWatch(B) + chWell(B) + chFeel() + chFocus(B) + chFatigue() + chPain(B) + chSleep() + chHome(B) + chReps() + chTests() + chRecords() + viewProgress();
 }
 // 1. Evolució: esforç, temps, entrenos (apilats per activitat) o intensitat
 function chEvo(A, Q, B) {
@@ -1400,8 +1400,8 @@ function viewCalendar() {
   return `<div class="card">
     <div class="stats">
       <div class="stat"><b>${st.streak}</b><span>ratxa</span></div>
-      <div class="stat"><b>${st.planned ? `${st.thisWeek}/${st.planned}` : '—'}</b><span>setmana</span></div>
-      <div class="stat"><b>${st.adherence === null ? '—' : st.adherence + ' %'}</b><span>compliment</span></div>
+      <div class="stat"><b>${st.thisWeek}${st.planned ? `<small>/${st.planned}</small>` : ''}</b><span>setmana</span></div>
+      ${st.adherence === null ? '' : `<div class="stat"><b>${st.adherence} %</b><span>compliment</span></div>`}
     </div>
     <div class="cal-head"><button class="small" aria-label="Mes anterior" onclick="calMove(-1)">${ic('left')}</button><b>${MONTHS[m]} ${y}</b><button class="small" aria-label="Mes següent" onclick="calMove(1)">${ic('right')}</button></div>
     <div class="cal">${['Dl', 'Dt', 'Dc', 'Dj', 'Dv', 'Ds', 'Dg'].map(n => `<small>${n}</small>`).join('')}${cells.join('')}</div>
@@ -2318,7 +2318,7 @@ function viewProfile() {
 // Vista del perfil: tot junt, de lectura; la roda d'ajustos del banner porta a l'edició
 function viewProfileSummary() {
   const p = S.profile, [col] = (p.maxGrade || 'Lila fàcil').split(' '), yr = new Date().getFullYear(), n = p.since ? yr - +p.since : 0;
-  const row = (k, v) => `<div class="pf-row"><span>${k}</span><b>${v}</b></div>`;
+  const row = (k, v) => v.includes('—') ? '' : `<div class="pf-row"><span>${k}</span><b>${v}</b></div>`;   // les dades buides no ocupen lloc
   const goal = { bloc: 'Bloc', via: 'Via', mix: 'Mixt' }[p.goal] || '';
   const dots = `<span class="pf-days" aria-label="${p.days} dies">${[...Array(7)].map((_, i) => `<i class="${i < p.days ? 'on' : ''}"></i>`).join('')}</span>`;
   const sd = p.start ? p.start.split('-').reverse().join('/') : '—';
@@ -2327,8 +2327,8 @@ function viewProfileSummary() {
     <div class="cardhead"><h2>El meu perfil</h2><button class="cog" aria-label="Ajustos del perfil" title="Ajustos" onclick="profEditOpen()">${COG}</button></div>
     ${p.name ? '' :`<p class="muted pf-hint">Toca la roda d'ajustos ${COG.replace('<svg', '<svg class="inl"')} per posar-hi el teu nom.</p>`}
     ${row('Nom', p.name ? esc(p.name) : '<em>—</em>')}
-    <div class="pf-row"><span>Esfera</span><b>${gName() ? `${orbHtml(gs().eq, 28, 'live')}${esc(gName())}` : '<em>—</em>'}<button class="small" aria-label="Triar esfera" onclick="gachaColl()">${ic('right')}</button></b></div>
-    <div class="pf-row"><span>Alarma</span><b>${almLabel() ? esc(almLabel()) : '<em>—</em>'}<button class="small" aria-label="Alarma del matí" onclick="openAlarm()">${ic('right')}</button></b></div>
+    <div class="pf-row"><span>Esfera</span><b>${gName() ? `${orbHtml(gs().eq, 28, 'live')}${esc(gName())}` : ''}<button class="small" aria-label="Triar esfera" onclick="gachaColl()">${ic('right')}</button></b></div>
+    <div class="pf-row"><span>Alarma</span><b>${almLabel() ? esc(almLabel()) : ''}<button class="small" aria-label="Alarma del matí" onclick="openAlarm()">${ic('right')}</button></b></div>
     ${row('Nivell', `<i class="pf-dot" style="--c:${COLORS[col] || '#888'}"></i>${esc(p.maxGrade)}`)}
     ${row('Objectiu', `${ic(p.goal)}${goal}`)}
     ${row('Dies per setmana', `${dots}${p.days}`)}
@@ -2561,14 +2561,13 @@ document.addEventListener('click', e => {
   const el = e.target.closest && e.target.closest('canvas.cos'); if (!el || !cosI || cosI === 1) return;
   const r = el.getBoundingClientRect(), b = el.closest('.bmap'), k = COS[cosI.data[(Math.floor((e.clientY - r.top) / r.height * cosI.height) * cosI.width + Math.floor((e.clientX - r.left) / r.width * cosI.width)) * 4] >> 2] || '';
   b.dataset.s = k === b.dataset.s ? '' : k; const s = b.dataset.s;
-  b.querySelector('.bmr').textContent = s ? `${FM[s]}: ${JSON.parse(b.dataset.p)[s] || 'sense treballar'}` : b.dataset.r; cosDraw(el);
+  b.querySelector('.bmr').textContent = s ? `${FM[s]}: ${JSON.parse(b.dataset.p)[s] || 'sense treballar'}` : ''; cosDraw(el);
 });
 function bodyMap(list) {
   const f = {}; list.forEach(a => Object.entries(a.x || {}).forEach(([k, v]) => { f[k] = (f[k] || 0) + v; }));
   const mx = Math.max(1, ...Object.values(f)), tot = Object.values(f).reduce((a, b) => a + b, 0) || 1, pc = k => { const v = f[k] / tot * 100; return v < 1 ? '<1 %' : Math.round(v) + ' %'; };
   const L = Object.keys(FM).filter(k => f[k]).sort((a, b) => f[b] - f[a]); if (!L.length) return '';
-  const rd = `Més treballat: ${FM[L[0]].toLowerCase()}`;
-  return `<div class="bmap" data-r="${rd}" data-p="${esc(JSON.stringify(Object.fromEntries(L.map(k => [k, pc(k)]))))}"><p class="bmr" aria-live="polite">${rd}</p><canvas class="cos" width="1267" height="1838" data-f="${L.map(k => `${k}:${Math.round(f[k] / mx * 100)}`)}" role="img" aria-label="${L.map(k => `${FM[k]} ${pc(k)}`).join(', ')}"></canvas><p class="cosl" aria-hidden="true">Menys<i style="background:linear-gradient(90deg,${COS_C.map((c, i) => `rgb(${c}) ${i * 25}%`)})"></i>Més</p></div>`;
+  return `<div class="bmap" data-p="${esc(JSON.stringify(Object.fromEntries(L.map(k => [k, pc(k)]))))}"><p class="bmr" aria-live="polite"></p><canvas class="cos" width="1267" height="1838" data-f="${L.map(k => `${k}:${Math.round(f[k] / mx * 100)}`)}" role="img" aria-label="${L.map(k => `${FM[k]} ${pc(k)}`).join(', ')}"></canvas><p class="cosl" aria-hidden="true">Menys<i style="background:linear-gradient(90deg,${COS_C.map((c, i) => `rgb(${c}) ${i * 25}%`)})"></i>Més</p></div>`;
 }
 
 // ---------- Resum de l'any: surt sol un cop entre el 28 de desembre i el 31 de gener, i sempre es pot obrir des de Gràfiques ----------
@@ -3358,9 +3357,12 @@ function viewWell() {
   const v = Object.fromEntries(['sl', 'sc', 'rhr', 'hrv', 'st', 'ox', 'rs', 'vo'].map(k => [k, wLast(k)])); if (!Object.values(v).some(Boolean)) return '';
   const bh = wBase('rhr'), bv = wBase('hrv'), bad = [v.sl && v.sl < 6, v.rhr && bh && v.rhr >= bh + 5, v.hrv && bv && v.hrv < bv * .85].filter(Boolean).length, can = v.sl || (v.rhr && bh) || (v.hrv && bv);
   const dif = (x, b, up) => x && b && Math.abs(x - b) >= 1 ? `<em class="tr ${(x > b) === up ? 'up' : 'dn'}">${x > b ? '▲' : '▼'} ${Math.abs(Math.round(x - b))}</em>` : '';
-  const st = (x, n, d = '') => `<div class="stat"><b>${x}</b><span>${n}</span>${d}</div>`;
-  return `<div class="card wellc"><div class="cardhead"><h2>Com estàs</h2>${can ? `<span class="tag ${bad > 1 ? 'bad' : bad ? 'warn' : 'ok'}">${bad > 1 ? 'Cansat' : bad ? 'Una mica cansat' : 'Recuperat'}</span>` : ''}</div><div class="stats">
-    ${v.sl ? st(fmtH(v.sl), 'son') : ''}${v.sc ? st(Math.round(v.sc), 'nota del son') : ''}${v.rhr ? st(Math.round(v.rhr), 'pols repòs', dif(v.rhr, bh, false)) : ''}${v.hrv ? st(Math.round(v.hrv), 'variabilitat', dif(v.hrv, bv, true)) : ''}${v.st ? st(fmtN(v.st), 'passes') : ''}${v.ox ? st(`${Math.round(v.ox)}<small> %</small>`, 'oxigen') : ''}${v.rs ? st(v.rs, 'respiració') : ''}${v.vo ? st(Math.round(v.vo), 'VO₂ màx') : ''}</div></div>`;
+  // El son mana (amb les 7 últimes nits); la resta, en una fila sense marcs
+  const nit = [...Array(7)].map((_, i) => { const d = ymd(new Date(Date.now() - (6 - i) * 864e5)), h = (well()[d] || {}).sl || 0; return `<i class="${h ? '' : 'no'}"><u style="height:${h ? Math.max(10, Math.min(78, h / 9 * 78)) : 6}%;background:${h >= 7 ? '#3fd1a4' : h >= 6 ? '#f2c14e' : 'var(--accent-soft)'}"></u><small>${'dg dl dt dc dj dv ds'.split(' ')[new Date(d + 'T12:00').getDay()]}</small></i>`; }).join('');
+  const m = [[v.rhr && Math.round(v.rhr), 'pols repòs', dif(v.rhr, bh, false)], [v.hrv && Math.round(v.hrv), 'variabilitat', dif(v.hrv, bv, true)], [v.st && fmtN(v.st), 'passes'], [v.sc && Math.round(v.sc), 'nota son'], [v.ox && `${Math.round(v.ox)}<small> %</small>`, 'oxigen'], [v.rs && String(v.rs).replace('.', ','), 'respiració'], [v.vo && Math.round(v.vo), 'VO₂ màx']].filter(x => x[0]);
+  return `<div class="card wellc"><div class="cardhead"><h2>Com estàs</h2>${can ? `<span class="tag ${bad > 1 ? 'bad' : bad ? 'warn' : 'ok'}">${bad > 1 ? 'Cansat' : bad ? 'Una mica cansat' : 'Recuperat'}</span>` : ''}</div>
+    ${v.sl ? `<div class="wsl"><div><b>${fmtH(v.sl)}</b><span>son</span></div><div class="wnit" aria-hidden="true">${nit}</div></div>` : ''}
+    ${m.length ? `<div class="wmt" style="--n:${m.length > 4 ? Math.ceil(m.length / 2) : m.length}">${m.map(([x, n, d = '']) => `<div><b>${x}</b><span>${n}</span>${d}</div>`).join('')}</div>` : ''}</div>`;
 }
 // Gràfiques de salut: una corba per dada, dins del període triat
 function chLine(title, k, B, txt, col) {
@@ -3368,13 +3370,34 @@ function chLine(title, k, B, txt, col) {
   const v = l.map(x => x[1]), lo = Math.min(...v), hi = Math.max(...v), g0 = ago(l[0][0]), sp = Math.max(1, g0 - ago(l[l.length - 1][0])), X = d => 8 + (g0 - ago(d)) / sp * 280, Y = x => 96 - (hi > lo ? (x - lo) / (hi - lo) : .5) * 80, w = Math.max(3, Math.min(40, 280 / l.length));
   return chCard(title, `<svg class="chs" viewBox="0 0 296 108" role="img" aria-label="${title}: de ${txt(lo)} a ${txt(hi)}"><polyline points="${l.map(([d, x]) => `${X(d).toFixed(1)},${Y(x).toFixed(1)}`).join(' ')}" class="chl" stroke="${col}"/>${l.map(([d, x]) => `<g class="chp" data-t="${chDay(d)}: ${txt(x)}"><rect x="${(X(d) - w / 2).toFixed(1)}" y="0" width="${w.toFixed(1)}" height="108"/><circle cx="${X(d).toFixed(1)}" cy="${Y(x).toFixed(1)}" r="${l.length > 40 ? 1.5 : 3.5}" style="fill:${col}"/></g>`).join('')}</svg><div class="wkl"><span>${chDay(l[0][0])}</span><span>${chDay(l[l.length - 1][0])}</span></div>`, `Mitjana: ${txt(v.reduce((a, b) => a + b, 0) / v.length)}`);
 }
+// Efecte del son i del pols: compara els teus dies entre ells (cal un mínim de 3 dies per grup)
+const avg = l => l.reduce((a, b) => a + b, 0) / l.length;
+function chEffect(B) {
+  const W = well(), hm = h => fmtH(h).replace(/<[^>]+>/g, ''), slC = h => h >= 7 ? '#3fd1a4' : h >= 6 ? '#f2c14e' : 'var(--accent-soft)', back = i => ymd(new Date(new Date().setHours(12, 0, 0, 0) - i * 864e5));
+  const L = {}; acts(0, B.R + 1).forEach(a => { L[a.date] = (L[a.date] || 0) + a.load; });
+  const pct = (x, y) => { const p = Math.round((x - y) / y * 100); return `${p > 0 ? '+' : p < 0 ? '−' : ''}${Math.abs(p)} %`; };
+  let h = '';
+  // 1. Dia a dia: el son a dalt i l'esforç a sota, amb els mateixos dies
+  const D = [...Array(14)].map((_, i) => back(13 - i)), sl = D.map(d => (W[d] || {}).sl || 0), ld = D.map(d => L[d] || 0);
+  if (sl.filter(Boolean).length > 1) h += chCard('Son i esforç', `<p class="efl">Son</p>${chCols(sl, D.map(() => ''), D.map((d, i) => `${chDay(d)}: ${sl[i] ? hm(sl[i]) : 'sense dades'}`), i => slC(sl[i]), 10)}<p class="efl">Esforç</p>${chCols(ld, D.map(d => +d.slice(8)), D.map((d, i) => `${chDay(d)}: ${Math.round(ld[i])} d'esforç${sl[i] ? `, ${hm(sl[i])} de son` : ''}`), () => 'var(--accent)')}`, `Mitjana de son: ${hm(avg(sl.filter(Boolean)))}`).replace('class="card chc"', 'class="card chc ef2"');
+  // 2. Quant entrenes segons el que has dormit
+  const tr = Object.keys(L).filter(d => L[d] > 0 && ago(d) < B.R), G = [['< 6 h', 0, 6], ['6–7 h', 6, 7], ['7–8 h', 7, 8], ['8 h o +', 8, 99]].map(([n, a, b]) => [n, tr.filter(d => W[d] && W[d].sl >= a && W[d].sl < b), a]).filter(g => g[1].length >= 3);
+  const be = tr.filter(d => W[d] && W[d].sl >= 7), ma = tr.filter(d => W[d] && W[d].sl && W[d].sl < 7), m = l => avg(l.map(d => L[d]));
+  if (G.length > 1) h += chCard('Efecte del son', chCols(G.map(g => m(g[1])), G.map(g => g[0]), G.map(g => `${g[0]}: ${Math.round(m(g[1]))} d'esforç, ${g[1].length} dies`), i => slC(G[i][2])), be.length > 2 && ma.length > 2 ? `Dormint 7 h o més: ${pct(m(be), m(ma))} d'esforç` : "Esforç per dia d'entreno");
+  // 3. El pols de l'endemà segons què vas fer: diferència amb la teva mitjana
+  const R = Object.keys(W).filter(d => W[d].rhr && ago(d) >= 0 && ago(d) < B.R), loads = tr.map(d => L[d]).sort((x, y) => x - y), md = loads[loads.length >> 1] || 0, bs = R.length ? avg(R.map(d => W[d].rhr)) : 0;
+  const prev = d => L[ymd(new Date(new Date(d + 'T12:00') - 864e5))] || 0, P3 = [['Descans', x => !x], ['Suau', x => x && x < md], ['Fort', x => x && x >= md]].map(([n, f]) => [n, R.filter(d => f(prev(d)))]).filter(g => g[1].length >= 3).map(([n, l]) => [n, avg(l.map(d => W[d].rhr)) - bs, l.length]);
+  if (P3.length > 1) {
+    const mx = Math.max(1, ...P3.map(p => Math.abs(p[1]))), sg = v => `${v > .05 ? '+' : v < -.05 ? '−' : ''}${Math.abs(v).toFixed(1).replace('.', ',')}`;
+    h += chCard("Pols l'endemà", `<div class="efd">${P3.map(([n, v]) => `<div><b>${n}</b><span><u style="${v < 0 ? 'right' : 'left'}:50%;width:${(Math.abs(v) / mx * 48).toFixed(1)}%;background:${v > 0 ? 'var(--accent-soft)' : '#3fd1a4'}"></u></span><em>${sg(v)}</em></div>`).join('')}</div>`, `Diferència amb els teus ${Math.round(bs)} ppm`);
+  }
+  // 4. Quant entrenes quan et lleves amb el pols més alt del normal
+  const lo = tr.filter(d => W[d] && W[d].rhr && W[d].rhr <= bs), hi = tr.filter(d => W[d] && W[d].rhr > bs);
+  if (lo.length > 2 && hi.length > 2) { const v = [m(lo), m(hi)], mx = Math.max(...v); h += chCard('Efecte del pols', `<div class="mbars">${['Pols baix', 'Pols alt'].map((n, i) => `<div class="chrow chh" style="--mc:${i ? 'var(--accent-soft)' : '#3fd1a4'}"><b>${n}</b><span><u style="width:${v[i] / mx * 100}%"></u></span><em>${Math.round(v[i])}</em></div>`).join('')}</div>`, `Amb el pols alt: ${pct(v[1], v[0])} d'esforç`); }
+  return h;
+}
 function chWell(B) {
-  const hm = h => fmtH(h).replace(/<[^>]+>/g, ''), W = well(), sl = Object.keys(W).filter(d => W[d].sl && ago(d) >= 0 && ago(d) < B.R).sort().slice(-14);
-  // Què rendeix més: dies d'entreno havent dormit 7 h o més, comparats amb la resta
-  const by = [[], []]; acts(0, B.R).forEach(a => { const w = W[a.date]; if (w && w.sl) by[w.sl >= 7 ? 0 : 1].push(a); });
-  const ef = by.map(l => { const d = new Set(l.map(a => a.date)).size; return d >= 3 ? l.reduce((s, a) => s + a.load, 0) / d : 0; }), mx = Math.max(...ef);
-  return (sl.length > 1 ? chCard('Hores de son', chCols(sl.map(d => W[d].sl), sl.map(d => +d.slice(8)), sl.map(d => `${chDay(d)}: ${hm(W[d].sl)}`), i => W[sl[i]].sl >= 7 ? '#3fd1a4' : W[sl[i]].sl >= 6 ? '#f2c14e' : 'var(--accent-soft)'), `Mitjana: ${hm(sl.reduce((a, d) => a + W[d].sl, 0) / sl.length)}`) : '')
-    + (ef[0] && ef[1] ? chCard('Son i entreno', `<div class="mbars">${['7 h o més', 'Menys de 7 h'].map((n, i) => `<div class="chrow chh" style="--mc:${i ? '#f2c14e' : '#3fd1a4'}"><b>${n}</b><span><u style="width:${ef[i] / mx * 100}%"></u></span><em>${Math.round(ef[i])}</em></div>`).join('')}</div>`, 'Esforç per dia segons el que has dormit') : '')
+  return ''
     + chLine('Nota del son', 'sc', B, x => `${Math.round(x)}`, '#3fd1a4') + chLine('Pols en repòs', 'rhr', B, x => `${Math.round(x)} ppm`, 'var(--accent-soft)') + chLine('Variabilitat del pols', 'hrv', B, x => `${Math.round(x)} ms`, '#a46ad6') + chLine('Passes', 'st', B, x => fmtN(x), '#5aa9ff')
     + chLine('Oxigen en sang', 'ox', B, x => `${Math.round(x)} %`, '#5aa9ff') + chLine('Respiració', 'rs', B, x => `${x.toFixed(1)} per min`, '#3fd1a4') + chLine('VO₂ màx', 'vo', B, x => x.toFixed(1).replace('.', ','), '#f2c14e') + chLine('Pes', 'kg', B, x => `${x.toFixed(1).replace('.', ',')} kg`, '#e8913c');
 }
