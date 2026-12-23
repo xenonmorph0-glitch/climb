@@ -348,7 +348,7 @@ function viewHome() {
       return `<div class="dti">${items.map(i => `<button class="${doneToday(i) ? 'ok' : ''}" aria-label="${esc(i)}${doneToday(i) ? ', fet' : ''}" data-n="${esc(i)}" onclick="dtiName(this)">${EXIMG[i] ? exIcon(i) : ic(isHomeEx(i) ? 'home' : isClimbEx(i) ? 'bloc' : 'star')}${doneToday(i) ? ic('check') : injRisk(i) ? warnI() : ''}</button>`).join('')}</div><p class="dtn" aria-live="polite"></p>`;
     })() : `<button class="small" onclick="go('plan')">+ Afegir al pla</button>`}
   </div>
-  ${viewFocus()}
+  ${viewWell()}${viewFocus()}
   ${injList().map(j => `<div class="card day"><h2>Rehab · ${injName(j)}</h2>
     ${phaseBar(j.phase)}
     <p class="muted" style="margin:8px 0">Fase ${j.phase}/${REHAB.length} · ${injChecks(j).length}/${REHAB[j.phase - 1].ex.length} fets</p>
@@ -1165,7 +1165,7 @@ function viewCharts() {
   const B = chBuckets(), all = acts(0, B.R * 2).map(a => ({ ...a, g: ago(a.date) })), A = all.filter(a => a.g < B.R), Q = all.filter(a => a.g >= B.R);
   const seg = `<div class="seg chrange">${[[30, '30 dies'], [91, '3 mesos'], [366, '1 any']].map(([v, n]) => `<button class="${chR === v ? 'on' : ''}" aria-pressed="${chR === v}" onclick="chR=${v};render()">${n}</button>`).join('')}</div>`;
   if (!A.length) return seg + `<div class="card"><div class="empty">${eyeSvg()}Encara no hi ha entrenaments</div></div>` + viewProgress();
-  return chYear() + seg + chEvo(A, Q, B) + chAcum(A, Q, B) + chHeat() + chCard('Mapa del cos', bodyMap(A)) + chRadar(A, Q) + chMuscRows(A, B) + chDonut(A) + chWeekday(A, B) + chIntens(A) + chBalance() + chScatter(A) + chHr() + chWatch(B) + chFeel() + chFocus(B) + chFatigue() + chPain(B) + chSleep() + chHome(B) + chReps() + chTests() + chRecords() + viewProgress();
+  return chYear() + seg + chEvo(A, Q, B) + chAcum(A, Q, B) + chHeat() + chCard('Mapa del cos', bodyMap(A)) + chRadar(A, Q) + chMuscRows(A, B) + chDonut(A) + chWeekday(A, B) + chIntens(A) + chBalance() + chScatter(A) + chHr() + chWatch(B) + chWell(B) + chFeel() + chFocus(B) + chFatigue() + chPain(B) + chSleep() + chHome(B) + chReps() + chTests() + chRecords() + viewProgress();
 }
 // 1. Evolució: esforç, temps, entrenos (apilats per activitat) o intensitat
 function chEvo(A, Q, B) {
@@ -1289,7 +1289,7 @@ function chHr() {
   return chCard('Pols', chCols(l.map(s => s.garmin.avg), l.map(s => +s.date.slice(8)), l.map(s => `${chDay(s.date)}: ${s.garmin.avg} de mitjana${s.garmin.max ? ` · màxim ${s.garmin.max}` : ''}`), () => 'var(--accent-soft)', Math.max(...l.map(s => s.garmin.avg)) * 1.1), `Mitjana: ${Math.round(l.reduce((a, s) => a + s.garmin.avg, 0) / l.length)} ppm`);
 }
 const chFeel = () => chFive('Com han anat', S.sessions.filter(s => s.feel).slice(0, 14).reverse(), FEEL, 'feel');
-const chSleep = () => chFive('Son', recs().filter(r => r.sleep).slice().sort(byDate).slice(-14), SLEEP, 'sleep');
+const chSleep = () => chFive('Son', recs().filter(r => r.sleep && !r.auto).slice().sort(byDate).slice(-14), SLEEP, 'sleep');
 function chFocus(B) {
   const n = {}; S.sessions.forEach(s => { const g = ago(s.date); if (g >= 0 && g < B.R) (s.focus || []).forEach(k => { n[k] = (n[k] || 0) + 1; }); });
   const l = Object.keys(FOCUS).filter(k => n[k]).sort((a, b) => n[b] - n[a]); if (!l.length) return '';
@@ -2527,10 +2527,10 @@ function fineMp() {
   const t = Object.values(r).reduce((a, b) => a + b, 0) || 1; Object.keys(r).forEach(k => { r[k] /= t; }); return mpFine = r;
 }
 // ---------- Mapa del cos ----------
-// art/cos.png: la làmina d'anatomia, de davant i d'esquena. A cada píxel, R / 4 = múscul (índex de COS), G = llum, ombra i línies, B = transparència
+// art/cos.png: la làmina d'anatomia, de davant i d'esquena. A cada píxel, R / 4 = múscul (índex de COS), G = línies del dibuix (colors plans, sense ombres), B = transparència
 const COS = ',flex,ext,brr,ma,bic,braq,tri,da,dm,dp,inf,ser,ts,tm,dor,rod,pec,abd,obl,lum,gm,gmi,qua,add,isq,bes,sol,tib,per,sar,tfl'.split(',');   // '' = os, pell o tendó
 // Color segons la intensitat, de menys a més respecte del múscul més treballat, amb els tons del mig barrejats
-const COS_C = [[74, 134, 200], [63, 178, 140], [240, 200, 72], [240, 142, 62], [226, 58, 46]], COS_AT = [4, 22, 46, 70, 100];
+const COS_C = [[140, 190, 238], [150, 218, 165], [250, 228, 130], [250, 176, 120], [246, 112, 108]], COS_AT = [4, 22, 46, 70, 100];
 const cosCol = v => { let i = 0; while (i < 3 && v > COS_AT[i + 1]) i++; const t = Math.max(0, Math.min(1, (v - COS_AT[i]) / (COS_AT[i + 1] - COS_AT[i]))); return COS_C[i].map((x, n) => x + (COS_C[i + 1][n] - x) * t); };
 let cosI = null, cosQ = 0;
 async function cosLoad() {
@@ -2542,7 +2542,7 @@ async function cosLoad() {
 function cosDraw(el) {
   const sel = el.closest('.bmap').dataset.s || '', key = el.dataset.f + '|' + sel; if (el._k === key) return; el._k = key;
   const f = Object.fromEntries(el.dataset.f.split(',').map(x => x.split(':'))), { width: W, height: H, data: S } = cosI, O = new ImageData(W, H), D = O.data;
-  const T = COS.map(k => (!k ? [176, 168, 152] : f[k] ? cosCol(+f[k]) : [104, 99, 92]).map(x => x * (sel && sel !== k ? .35 : 1) * 1.12 / 255));
+  const T = COS.map(k => (!k ? [238, 234, 206] : f[k] ? cosCol(+f[k]) : [168, 163, 156]).map(x => x * (sel && sel !== k ? .35 : 1) / 255));
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const i = (y * W + x) * 4, al = S[i + 2]; if (!al) continue;
     const g = S[i + 1], a = T[S[i] >> 2], b = T[S[i + 4] >> 2] || a, c = T[S[i + W * 4] >> 2] || a, e = T[S[i + W * 4 + 4] >> 2] || a;   // mitjana amb els veïns: la vora entre dos músculs queda suau
@@ -3099,6 +3099,7 @@ function setRec(k, v) {
   const l = recs();
   let r = l.find(x => x.date === today());
   if (!r) { r = { date: today() }; l.push(r); l.sort(byDate); }
+  if (k === 'sleep') delete r.auto;
   r[k] = r[k] === v ? undefined : v;   // tocar la mateixa nota un altre cop la treu
   if (r.sleep === undefined && r.feel === undefined) l.splice(l.indexOf(r), 1);
   save(); render();
@@ -3322,10 +3323,61 @@ async function icuConnect() {
   icuBusy = true; icuMsg = 'Connectant…'; render();
   try { await icuGet(key, `athlete/0/activities?oldest=${today()}&newest=${today()}`); localStorage.setItem(ICU_KEY, JSON.stringify({ key, from: today(), seen: [], v: 2 })); icuMsg = ''; }
   catch (e) { icuMsg = icuErr(e); }
-  icuBusy = false; render(); if (icu()) icuSync(true);
+  icuBusy = false; render(); if (icu()) { icuSync(true); icuWell(true); }
 }
 function icuOff() { localStorage.removeItem(ICU_KEY); icuMsg = ''; render(); }
 const icuFree = () => !(S.active || almS || itvRun || mp || wz || document.body.classList.contains('gopen'));
+// ---------- Salut diària del rellotge (son, pols en repòs, passes…): S.well[dia] ----------
+const W_F = { sleepsecs: 'sl', sleepscore: 'sc', restinghr: 'rhr', hrv: 'hrv', steps: 'st', weight: 'kg', spo2: 'ox', respiration: 'rs', vo2max: 'vo', bodyfat: 'bf', avgsleepinghr: 'shr' };
+const well = () => (S.well = S.well || {});
+// Nota de son (1-5) a partir de les hores i, si n'hi ha, de la puntuació del rellotge
+const sleepRate = w => w.sc ? Math.max(1, Math.min(5, Math.round(w.sc / 20))) : w.sl < 5 ? 1 : w.sl < 6 ? 2 : w.sl < 7 ? 3 : w.sl < 8 ? 4 : 5;
+let wellT = 0, wellBusy = false;
+async function icuWell(manual) {
+  const c = icu(); if (!c || wellBusy || !navigator.onLine || (!manual && Date.now() - wellT < 5 * 60e3)) return 0;
+  wellBusy = true; wellT = Date.now(); let n = 0;
+  try {
+    const from = ymd(new Date(Date.now() - (Object.keys(well()).length ? 10 : 90) * 864e5)), l = await (await icuGet(c.key, `athlete/0/wellness?oldest=${from}&newest=${today()}`)).json(), W = well();
+    for (const x of l) {
+      if (!/^\d{4}-\d\d-\d\d$/.test(x.id)) continue;
+      const w = {}; Object.entries(x).forEach(([k, v]) => { const f = W_F[k.toLowerCase()]; if (f && typeof v === 'number' && v > 0) w[f] = f === 'sl' ? +(v / 3600).toFixed(2) : +v.toFixed(1); });
+      if (!Object.keys(w).length || JSON.stringify(w) === JSON.stringify(W[x.id])) continue;
+      W[x.id] = w; n++;
+      if (w.sl || w.sc) { let q = recs().find(y => y.date === x.id); if (!q) recs().push(q = { date: x.id }); if (!q.sleep || q.auto) { q.sleep = sleepRate(w); q.auto = true; } }
+    }
+    if (n) { recs().sort(byDate); save(); if (!itvRun && !mp && !wz && !almS && (tab === 'home' || tab === 'history')) render(); }
+  } catch { /* sense connexió o el servei no en té: es torna a provar més tard */ }
+  wellBusy = false; return n;
+}
+const wLast = k => { for (let i = 0; i < 2; i++) { const w = well()[ymd(new Date(Date.now() - i * 864e5))]; if (w && w[k]) return w[k]; } return null; };
+// Mitjana dels 28 dies anteriors; cal un mínim de 5 dies per comparar
+const wBase = k => { const v = []; for (let i = 1; i <= 28; i++) { const w = well()[ymd(new Date(Date.now() - i * 864e5))]; if (w && w[k]) v.push(w[k]); } return v.length >= 5 ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+const fmtH = h => { const m = Math.round(h * 60); return `${Math.floor(m / 60)}<small> h </small>${pad2(m % 60)}`; };
+const fmtN = n => String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g, '.');
+function viewWell() {
+  const v = Object.fromEntries(['sl', 'sc', 'rhr', 'hrv', 'st', 'ox', 'rs', 'vo'].map(k => [k, wLast(k)])); if (!Object.values(v).some(Boolean)) return '';
+  const bh = wBase('rhr'), bv = wBase('hrv'), bad = [v.sl && v.sl < 6, v.rhr && bh && v.rhr >= bh + 5, v.hrv && bv && v.hrv < bv * .85].filter(Boolean).length, can = v.sl || (v.rhr && bh) || (v.hrv && bv);
+  const dif = (x, b, up) => x && b && Math.abs(x - b) >= 1 ? `<em class="tr ${(x > b) === up ? 'up' : 'dn'}">${x > b ? '▲' : '▼'} ${Math.abs(Math.round(x - b))}</em>` : '';
+  const st = (x, n, d = '') => `<div class="stat"><b>${x}</b><span>${n}</span>${d}</div>`;
+  return `<div class="card wellc"><div class="cardhead"><h2>Com estàs</h2>${can ? `<span class="tag ${bad > 1 ? 'bad' : bad ? 'warn' : 'ok'}">${bad > 1 ? 'Cansat' : bad ? 'Una mica cansat' : 'Recuperat'}</span>` : ''}</div><div class="stats">
+    ${v.sl ? st(fmtH(v.sl), 'son') : ''}${v.sc ? st(Math.round(v.sc), 'nota del son') : ''}${v.rhr ? st(Math.round(v.rhr), 'pols repòs', dif(v.rhr, bh, false)) : ''}${v.hrv ? st(Math.round(v.hrv), 'variabilitat', dif(v.hrv, bv, true)) : ''}${v.st ? st(fmtN(v.st), 'passes') : ''}${v.ox ? st(`${Math.round(v.ox)}<small> %</small>`, 'oxigen') : ''}${v.rs ? st(v.rs, 'respiració') : ''}${v.vo ? st(Math.round(v.vo), 'VO₂ màx') : ''}</div></div>`;
+}
+// Gràfiques de salut: una corba per dada, dins del període triat
+function chLine(title, k, B, txt, col) {
+  const l = Object.entries(well()).filter(([d, w]) => { const g = ago(d); return w[k] && g >= 0 && g < B.R; }).map(([d, w]) => [d, w[k]]).sort((x, y) => x[0] < y[0] ? -1 : 1); if (l.length < 2) return '';
+  const v = l.map(x => x[1]), lo = Math.min(...v), hi = Math.max(...v), g0 = ago(l[0][0]), sp = Math.max(1, g0 - ago(l[l.length - 1][0])), X = d => 8 + (g0 - ago(d)) / sp * 280, Y = x => 96 - (hi > lo ? (x - lo) / (hi - lo) : .5) * 80, w = Math.max(3, Math.min(40, 280 / l.length));
+  return chCard(title, `<svg class="chs" viewBox="0 0 296 108" role="img" aria-label="${title}: de ${txt(lo)} a ${txt(hi)}"><polyline points="${l.map(([d, x]) => `${X(d).toFixed(1)},${Y(x).toFixed(1)}`).join(' ')}" class="chl" stroke="${col}"/>${l.map(([d, x]) => `<g class="chp" data-t="${chDay(d)}: ${txt(x)}"><rect x="${(X(d) - w / 2).toFixed(1)}" y="0" width="${w.toFixed(1)}" height="108"/><circle cx="${X(d).toFixed(1)}" cy="${Y(x).toFixed(1)}" r="${l.length > 40 ? 1.5 : 3.5}" style="fill:${col}"/></g>`).join('')}</svg><div class="wkl"><span>${chDay(l[0][0])}</span><span>${chDay(l[l.length - 1][0])}</span></div>`, `Mitjana: ${txt(v.reduce((a, b) => a + b, 0) / v.length)}`);
+}
+function chWell(B) {
+  const hm = h => fmtH(h).replace(/<[^>]+>/g, ''), W = well(), sl = Object.keys(W).filter(d => W[d].sl && ago(d) >= 0 && ago(d) < B.R).sort().slice(-14);
+  // Què rendeix més: dies d'entreno havent dormit 7 h o més, comparats amb la resta
+  const by = [[], []]; acts(0, B.R).forEach(a => { const w = W[a.date]; if (w && w.sl) by[w.sl >= 7 ? 0 : 1].push(a); });
+  const ef = by.map(l => { const d = new Set(l.map(a => a.date)).size; return d >= 3 ? l.reduce((s, a) => s + a.load, 0) / d : 0; }), mx = Math.max(...ef);
+  return (sl.length > 1 ? chCard('Hores de son', chCols(sl.map(d => W[d].sl), sl.map(d => +d.slice(8)), sl.map(d => `${chDay(d)}: ${hm(W[d].sl)}`), i => W[sl[i]].sl >= 7 ? '#3fd1a4' : W[sl[i]].sl >= 6 ? '#f2c14e' : 'var(--accent-soft)'), `Mitjana: ${hm(sl.reduce((a, d) => a + W[d].sl, 0) / sl.length)}`) : '')
+    + (ef[0] && ef[1] ? chCard('Son i entreno', `<div class="mbars">${['7 h o més', 'Menys de 7 h'].map((n, i) => `<div class="chrow chh" style="--mc:${i ? '#f2c14e' : '#3fd1a4'}"><b>${n}</b><span><u style="width:${ef[i] / mx * 100}%"></u></span><em>${Math.round(ef[i])}</em></div>`).join('')}</div>`, 'Esforç per dia segons el que has dormit') : '')
+    + chLine('Nota del son', 'sc', B, x => `${Math.round(x)}`, '#3fd1a4') + chLine('Pols en repòs', 'rhr', B, x => `${Math.round(x)} ppm`, 'var(--accent-soft)') + chLine('Variabilitat del pols', 'hrv', B, x => `${Math.round(x)} ms`, '#a46ad6') + chLine('Passes', 'st', B, x => fmtN(x), '#5aa9ff')
+    + chLine('Oxigen en sang', 'ox', B, x => `${Math.round(x)} %`, '#5aa9ff') + chLine('Respiració', 'rs', B, x => `${x.toFixed(1)} per min`, '#3fd1a4') + chLine('VO₂ màx', 'vo', B, x => x.toFixed(1).replace('.', ','), '#f2c14e') + chLine('Pes', 'kg', B, x => `${x.toFixed(1).replace('.', ',')} kg`, '#e8913c');
+}
 async function icuSync(manual) {
   const c = icu(); if (!c || icuBusy || !icuFree() || (!manual && Date.now() - icuT < 5 * 60e3) || !navigator.onLine) return;
   if (c.v !== 2) { c.old = c.seen; c.seen = []; c.v = 2; localStorage.setItem(ICU_KEY, JSON.stringify(c)); }   // versió nova: es tornen a llegir per corregir durades i afegir gym i córrer
@@ -3354,7 +3406,7 @@ function setSessRpe(i, n) { S.sessions[i].rpe = n; save(); render(); }
 function viewGarmin() {
   const on = icu();
   return `<div class="card"><h2>Rellotge Garmin</h2>
-    ${on ? `<div class="pf-row"><span>Automàtic</span><b><button class="small" onclick="icuSync(true)">Mira ara</button><button class="small" onclick="icuOff()">Desconnecta</button></b></div>`
+    ${on ? `<div class="pf-row"><span>Automàtic</span><b><button class="small" onclick="icuSync(true);icuWell(true)">Mira ara</button><button class="small" onclick="icuOff()">Desconnecta</button></b></div>`
       : `<label for="icukey">Clau d'intervals.icu</label><div class="icur"><input id="icukey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="primary" onclick="icuConnect()">Connecta</button></div>`}
     ${icuMsg ? `<p class="imp">${icuMsg}</p>` : ''}
     <label>A mà</label>
@@ -3501,6 +3553,6 @@ if (!S.testDay) { S.testDay = Math.min(26, new Date().getDate()); save(); }
 go(S.active ? 'session' : 'home');
 setInterval(() => { remindCheck(); homeRemind(); testRemind(); }, 30000); remindCheck(); testRemind(); testSync();
 // Cerca en obrir l'app o tornar-hi; si en aquell moment no toca (sessió en marxa, alarma, un full obert), ho torna a provar al cap de pocs segons
-icuSync(); document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (Date.now() - icuT > 20e3) icuT = 0; icuSync(); } }); setInterval(() => { if (!document.hidden) icuSync(); }, 4000);
+icuSync(); document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (Date.now() - icuT > 20e3) icuT = 0; if (Date.now() - wellT > 60e3) wellT = 0; icuSync(); icuWell(); } }); setInterval(() => { if (!document.hidden) { icuSync(); icuWell(); } }, 4000); icuWell();
 setTimeout(sumCheck, 1500);   // deixa temps a l'alarma: si està sonant, el resum espera
 document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(sumCheck, 1500); });

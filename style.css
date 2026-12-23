@@ -1766,3 +1766,4 @@ nav#tabs.wave button svg, nav#tabs.wave button span { animation: none; }
 .stats.wgst { margin: 8px 0; } .wgst .stat { padding: 10px 4px; } .wgst .stat b { font-size: 19px; white-space: nowrap; }
 .wgz { display: flex; gap: 2px; height: 10px; margin-top: 10px; } .wgz i { min-width: 3px; border-radius: 3px; }
 .wgc .chrow { grid-template-columns: 84px 1fr 92px; }
+.wellc .stats { margin-top: 10px; } .wellc .stat { padding: 12px 4px; } .wellc .stat b { font-size: 20px; white-space: nowrap; }
