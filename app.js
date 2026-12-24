@@ -255,7 +255,7 @@ function banner() {
     <div class="date">${label}</div><div class="big">${esc(big)}</div>${sub ? `<p class="sub">${esc(sub)}</p>` : ''}${subHtml}<span class="hanko" aria-hidden="true">${ic(BANNER_SEAL[tab])}</span></div>`;
 }
 // Il·lustracions de tinta com a fons suau d'algunes targetes (segons el títol)
-const CARD_ART = { 'Estat': 'mussol', 'El meu perfil': 'eclipsi','Escalada d\'avui': 'mans-pinca', 'Força de dits': 'mans-pinca', 'Afegir via': 'mans-roca', 'Progressió': 'catedral', 'Recordatoris': 'lluna', 'Lesions': 'espina', 'Son i recuperació': 'mussol' };
+const CARD_ART = { 'Estat': 'mussol', 'Escalada d\'avui': 'mans-pinca', 'Força de dits': 'mans-pinca', 'Afegir via': 'mans-roca', 'Progressió': 'catedral', 'Recordatoris': 'lluna', 'Lesions': 'espina', 'Son i recuperació': 'mussol' };
 function cardArt(root = document.getElementById('view')) {
   root.querySelectorAll('.card h2').forEach(h => {
     const k = CARD_ART[h.textContent.trim()], c = h.closest('.card');

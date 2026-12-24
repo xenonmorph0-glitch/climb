@@ -1,5 +1,5 @@
 // publica.ps1 canvia aquest número en publicar
-const CACHE = 'climb-202612231058';
+const CACHE = 'climb-202612241022';
 // Les imatges i les llibreries QR es conserven entre versions
 const IMG_CACHE = 'climb-img-1';
 
@@ -9,7 +9,7 @@ const FILES = [
   './ma.png', './sol.png', './muntanya.png', './lliri.png', './torii.png', './nuvol.png', './columna.png',
   './escalfament/dits.png', './escalfament/banda.png', './escalfament/penjada.png', './escalfament/regleta.png', './escalfament/avantbracos.png',
   './art/lluna.png', './art/puny.png', './art/meditacio.png', './art/mans-roca.png', './art/catedral.png', './art/espina.png',
-  './art/eclipsi.png', './art/forat.png', './art/mussol.png', './art/mans-pinca.png', './art/gacha.png', './art/cos.png',
+  './art/forat.png', './art/mussol.png', './art/mans-pinca.png', './art/gacha.png', './art/cos.png',
   './exercicis/4x4.png', './exercicis/abdominals.png', './exercicis/autos.png', './exercicis/bloc-limit.png', './exercicis/campus.png',
   './exercicis/curl-biceps.png', './exercicis/curl-canell-invers.png', './exercicis/curl-canell.png', './exercicis/curl-goma.png',
   './exercicis/curl-martell.png', './exercicis/dits-5x10.png', './exercicis/dominades-excentriques.png', './exercicis/dominades-llast.png',
