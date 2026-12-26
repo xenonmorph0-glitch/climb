@@ -1623,13 +1623,12 @@ const MP_PARTS = {
   core: { n: 'Core', ex: [
     { n: 'L-sit', k: 't', v: 30, s: 2, img: 'l-sit.png' },
     { n: 'Planxa', k: 't', v: 60, s: 2, img: 'planxa.png' },
-    { n: 'Elevacions de cames estirat', k: 'r', v: 15, s: 2, img: 'elevacions-cames.png' },
+    { n: 'Elevacions de cames estirat', k: 'r', v: 15, s: 2, img: 'cames-estirat.png' },
     { n: 'Planxa lateral', k: 't', v: 30, s: 2, sd: 1, img: 'planxa-lateral.png' }] },
   cames: { n: 'Cames', ex: [
     { n: 'Deep squats', k: 'r', v: 30, s: 2, img: 'esquats.png' },
     { n: 'Bessons pujant', k: 'r', v: 20, s: 2, sd: 1, img: 'elevacions-bessons.png' },
-    { n: 'Pistol squats', k: 'r', v: 5, s: 2, sd: 1, img: 'pistol-squats.png' },
-    { n: 'Davant i darrere', k: 'r', v: 20, s: 2, sd: 1, img: 'davant-darrere.png' }] },
+    { n: 'Pistol squats', k: 'r', v: 5, s: 2, sd: 1, img: 'pistol-squats.png' }] },
   bracos: { n: 'Braços', ex: [
     { n: 'Flexions', k: 'r', v: 15, s: 2, img: 'flexions.png' },
     { n: 'Fons (dips)', k: 'r', v: 20, s: 2, img: 'fons-triceps.png' }] },
@@ -1651,7 +1650,7 @@ const mpMain = (() => { const o = [], p = [MP_PARTS.core.ex, MP_PARTS.cames.ex, 
 const MP_G = { pack: { n: 'Multipack', ex: [...mpMain, ...MP_PARTS.estir.ex.map(e => ({ ...e, seg: 1 }))] } };
 // Músculs del Multipack, calculats dels seus exercicis (cada sèrie pesa igual; per costat compta doble; els estiraments pesen un quart)
 const MP_MUSC = { 'L-sit': { core: 1, bracos: .3, espatlles: .3 }, 'Planxa': { core: 1, espatlles: .4 }, 'Elevacions de cames estirat': { core: 1 }, 'Planxa lateral': { core: 1, espatlles: .3 },
-  'Deep squats': { cames: 1 }, 'Bessons pujant': { cames: 1 }, 'Pistol squats': { cames: 1, core: .2 }, 'Davant i darrere': { cames: .8, core: .2 }, 'Flexions': { bracos: .7, espatlles: .4, core: .2 }, 'Fons (dips)': { bracos: .8, espatlles: .4 },
+  'Deep squats': { cames: 1 }, 'Bessons pujant': { cames: 1 }, 'Pistol squats': { cames: 1, core: .2 }, 'Flexions': { bracos: .7, espatlles: .4, core: .2 }, 'Fons (dips)': { bracos: .8, espatlles: .4 },
   'Avantbraços': { dits: 1 }, 'Gat': { esquena: .7, core: .3 }, 'Esquena': { esquena: 1 }, 'Abdominals': { core: 1 }, 'Quàdriceps': { cames: 1 }, 'Papallona': { cames: 1 }, 'Isquios': { cames: 1 }, 'Obrir cames': { cames: 1 } };
 MUSC_MP.pack = (() => { const r = {}; MP_G.pack.ex.forEach(e => { const w = (e.seg ? .25 : 1) * e.s * (e.sd ? 2 : 1), m = MP_MUSC[e.n] || {}, t = Object.values(m).reduce((a, b) => a + b, 0) || 1; Object.entries(m).forEach(([k, v]) => { r[k] = (r[k] || 0) + w * v / t; }); }); return r; })();
 let mp = null;
@@ -1683,12 +1682,12 @@ function startMultipack(g, fresh) {
 // El punt on ets es guarda a cada pas: si surts, canvies de pestanya o es tanca l'app, el pots continuar el mateix dia
 const MP_KEY = 'escalada-multipack';
 function mpSaved() {
-  try { const d = JSON.parse(localStorage.getItem(MP_KEY)); return d && d.date === today() && d.i > 0 && d.i < mpBuild('pack').length ? d : null; } catch { return null; }
+  try { const d = JSON.parse(localStorage.getItem(MP_KEY)); return d && d.date === today() && d.i > 0 && d.n === mpBuild('pack').length ? d : null; } catch { return null; }
 }
 function mpKeep() {
   const m = mp; if (!m || m.done) return;
   const off = m.pausedAt ? Date.now() - m.pausedAt : 0;
-  try { localStorage.setItem(MP_KEY, JSON.stringify({ date: today(), i: m.i, el: Date.now() - m.t0 - off, lastv: m.lastv, best: m.best || {} })); } catch {}
+  try { localStorage.setItem(MP_KEY, JSON.stringify({ date: today(), i: m.i, n: m.steps.length, el: Date.now() - m.t0 - off, lastv: m.lastv, best: m.best || {} })); } catch {}
 }
 function mpForget() { try { localStorage.removeItem(MP_KEY); } catch {} }
 function mpStop() { if (mp) { mpKeep(); clearTimeout(mp.timer); mp = null; } wakeSync(); }

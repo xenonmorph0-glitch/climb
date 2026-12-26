@@ -1,5 +1,5 @@
 // publica.ps1 canvia aquest número en publicar
-const CACHE = 'climb-202612241022';
+const CACHE = 'climb-202612262312';
 // Les imatges i les llibreries QR es conserven entre versions
 const IMG_CACHE = 'climb-img-1';
 
@@ -13,7 +13,7 @@ const FILES = [
   './exercicis/4x4.png', './exercicis/abdominals.png', './exercicis/autos.png', './exercicis/bloc-limit.png', './exercicis/campus.png',
   './exercicis/curl-biceps.png', './exercicis/curl-canell-invers.png', './exercicis/curl-canell.png', './exercicis/curl-goma.png',
   './exercicis/curl-martell.png', './exercicis/dits-5x10.png', './exercicis/dominades-excentriques.png', './exercicis/dominades-llast.png',
-  './exercicis/dominades.png', './exercicis/elevacions-cames.png', './exercicis/extensions-triceps-goma.png', './exercicis/face-pull-goma.png',
+  './exercicis/dominades.png', './exercicis/elevacions-cames.png', './exercicis/cames-estirat.png', './exercicis/extensions-triceps-goma.png', './exercicis/face-pull-goma.png',
   './exercicis/foam-roller.png', './exercicis/fons-triceps.png', './exercicis/hollow-body.png', './exercicis/kilter-board.png',
   './exercicis/lliure.png', './exercicis/lock-off.png', './exercicis/massilla.png', './exercicis/penjades-ma-oberta.png',
   './exercicis/penjades-regleta-20.png', './exercicis/pinca-disc.png', './exercicis/pistol-squats.png', './exercicis/planxa-lateral.png',
@@ -26,7 +26,7 @@ const FILES = [
   './exercicis/push-up-plus.png', './exercicis/flexions.png', './exercicis/extensions-canell.png', './exercicis/pronacio-supinacio.png',
   './exercicis/obrir-dits-goma.png', './exercicis/press-espatlles.png', './exercicis/flexions-pica.png', './exercicis/estiraments-10.png',
   './exercicis/estiraments-avantbracos.png', './exercicis/mobilitat-canells.png', './exercicis/passejar.png', './exercicis/l-sit.png',
-  './exercicis/davant-darrere.png', './exercicis/gat.png', './exercicis/esquena.png', './exercicis/estirament-abdominals.png',
+  './exercicis/gat.png', './exercicis/esquena.png', './exercicis/estirament-abdominals.png',
   './exercicis/quadriceps.png', './exercicis/papallona.png', './exercicis/isquios.png', './exercicis/obrir-cames.png',
   './exercicis/multipack.png'
 ];
