@@ -82,6 +82,9 @@ const BANNER_SEAL = { session: 'mtn', history: 'bars', plan: 'cal', profile: 'us
 
 // ---------- Mètriques ----------
 // Càrrega de sessió = minuts × esforç percebut (sRPE)
+// Escalada amb autos o corda: l'activitat «Climb Indoor» del rellotge, o totes les vies marcades com a autos
+const isRope = s => !!(s.garmin || {}).rope || (!!(s.climbs || []).length && s.climbs.every(c => c.style === 'autos'));
+const typeName = s => s.type === 'escalada' && isRope(s) ? 'Autos / corda' : TYPES[s.type];
 const loadOf = s => (s.duration || 0) * (s.rpe || 0);
 
 // ---------- Enfoc: esforç, músculs treballats i tipus d'activitat (la millora personal, més que les vies) ----------
@@ -815,7 +818,7 @@ function viewSession() {
   if (!a && startAsk) return run + viewStartAsk();
   if (run && !a) return run + viewHomeCard() + viewSessionIdle();
   if (!a) return `<div class="card"><button class="primary" style="width:100%" onclick="startSession()">${ic('play')}Començar sessió</button>${pastAsk ? '' : viewPastAsk()}</div>${pastAsk ? viewPastAsk() : ''}${viewHomeCard()}${viewSessionIdle()}`;
-  const pick = a.pick || (a.pick = { color: 'Verd', level: 'fàcil' });
+  const pick = a.pick || (a.pick = { color: 'Verd', level: 'fàcil', style: isRope(a) ? 'autos' : 'bloc' });
   return run + `
   <div class="card">
     <div class="seg stabs">${Object.entries(TYPES).filter(([t]) => (t !== 'casa' && t !== 'correr') || a.type === t).map(([t, n]) => `<button class="${a.type === t ? 'on' : ''}" aria-pressed="${a.type === t}" onclick="setType('${t}')">${n}${a.past ? '' : `<small data-clk="${t}">00:00</small>`}</button>`).join('')}</div>
@@ -863,7 +866,7 @@ function viewFinish(a) {
   const chip = (on, click, t) => `<button class="chip${on ? ' on' : ''}" aria-pressed="${!!on}" onclick="${click}">${t}</button>`;
   const slp = (recs().find(r => r.date === today()) || {}).sleep;
   const sp = a.past || a.watch ? null : sessSplit(a, a.endAt);
-  return `${a.garmin ? `<div class="card fin wgd"><h2>Del rellotge</h2>${wgStats(a.garmin, Math.round((a.endAt - a.start) / 60000))}
+  return `${a.garmin ? `<div class="card fin wgd"><h2>Del rellotge${a.type === 'escalada' ? ` · ${isRope(a) ? 'Autos / corda' : 'Bloc'}` : ''}</h2>${wgStats(a.garmin, Math.round((a.endAt - a.start) / 60000))}
     <label for="findur">Durada (min)</label><input id="findur" type="number" min="1" max="1440" inputmode="numeric" value="${Math.round((a.endAt - a.start) / 60000)}" onchange="finDur(+this.value)"></div>` : ''}<div class="card fin"><h2>Com ha anat?</h2>${sp ? `<p class="muted" style="margin:0 0 10px">${splitTxt(sp)}</p>` : ''}
     ${five(FEEL, a.feel, v => `finSet('feel',${v})`)}
     <label>Esforç</label>${scale('rpe', a.rpe)}
@@ -1077,7 +1080,7 @@ function sessDetail(s) {
   const i = S.sessions.indexOf(s);
   if (sessEdit && sessEdit.i === i) return viewSessEdit(sessEdit);
   return `<div class="sess">
-    <div class="row" style="justify-content:space-between"><b>${s.split ? Object.keys(TYPES).filter(t => s.split[t]).map(t => TYPES[t]).join(' + ') : TYPES[s.type] || s.type}</b>
+    <div class="row" style="justify-content:space-between"><b>${s.split ? Object.keys(TYPES).filter(t => s.split[t]).map(t => typeName({ ...s, type: t })).join(' + ') : typeName(s) || s.type}</b>
       ${delSessAsk === i
         ? `<span class="row" style="flex:none"><button class="small" onclick="askDelSession(-1)">Cancel·lar</button><button class="small sure" style="background:var(--bad);color:#fff" onclick="delSession(${i})">Esborrar</button></span>`
         : `<span class="row" style="flex:none"><button class="small" onclick="editSession(${i})">Corregir</button><button class="small danger" onclick="askDelSession(${i})">Esborrar</button></span>`}</div>
@@ -1126,7 +1129,7 @@ function viewRecent() {
     if (s.type === 'escalada' || (s.climbs || []).length) parts.unshift(MUSC_CLIMB);
     const m = parts.length ? spread(parts, 1) : {}, top = MUSC.filter(([k]) => m[k]).sort((x, y) => m[y[0]] - m[x[0]]).slice(0, 3);
     return `<li><button class="rs" onclick="calPick('${s.date}')"><span class="rsd"><b>${d.getDate()}</b><small>${MONTHS[d.getMonth()].slice(0, 3)}</small></span>
-      <span class="rsm"><b>${s.home ? esc(s.home.replace(' a casa', '').replace(' a la barra de casa', '')) : s.split ? 'Escalada + Gym' : TYPES[s.type] || 'Sessió'}</b><small>${s.duration ? s.duration + ' min' : ''}${top.length ? ' · ' + top.map(x => x[1]).join(', ') : ''}</small></span>
+      <span class="rsm"><b>${s.home ? esc(s.home.replace(' a casa', '').replace(' a la barra de casa', '')) : s.split ? (isRope(s) ? 'Autos / corda + Gym' : 'Escalada + Gym') : typeName(s) || 'Sessió'}</b><small>${s.duration ? s.duration + ' min' : ''}${top.length ? ' · ' + top.map(x => x[1]).join(', ') : ''}</small></span>
       ${s.rpe ? `<span class="rse" style="--e:${s.rpe / 10}"><b>${s.rpe}</b><small>esforç</small></span>` : ''}${ic('right')}</button></li>`;
   };
   return `<div class="card"><h2>Últims entrenos</h2><ul class="list recent">${show.map(row).join('')}</ul>
@@ -3199,9 +3202,10 @@ function fitSessions(buf) {
     const pts = hr.filter(([t]) => t >= t0 && t <= t0 + all), B = Math.min(60, pts.length), hrs = [];
     for (let i = 0; i < B; i++) { const sl = pts.slice(Math.floor(i * pts.length / B), Math.floor((i + 1) * pts.length / B)); hrs.push(Math.round(sl.reduce((a, p) => a + p[1], 0) / sl.length)); }
     const g = { avg: s[16] || null, max: s[17] || null, kcal: s[11] || null, hrs, v: 2 };
+    if (s[6] === 68) g.rope = 1;   // «Climb Indoor» = autos o corda
     if (hm) g.hm = hm; if (s[24]) g.te = s[24] / 10; if (s[137]) g.ante = s[137] / 10;
     if (pts.length > 1) g.z = hrZones(pts, hm || Math.max(hrTop(), g.max || 0));
-    const routes = type !== 'escalada' ? [] : splits.filter(x => inS(x.t)).map(x => { const h = x.t != null && x.sec ? pts.filter(([t]) => t >= x.t && t <= x.t + x.sec).map(p => p[1]) : []; return { ...x, style: s[6] === 68 ? 'autos' : 'bloc', hr: h.length ? Math.max(...h) : 0 }; });
+    const routes = type !== 'escalada' ? [] : splits.filter(x => inS(x.t)).map(x => { const h = x.t != null && x.sec ? pts.filter(([t]) => t >= x.t && t <= x.t + x.sec).map(p => p[1]) : []; return { ...x, c: s[6] === 68 ? x.c + 1000 : x.c, style: s[6] === 68 ? 'autos' : 'bloc', hr: h.length ? Math.max(...h) : 0 }; });
     const act = routes.reduce((a, x) => a + x.sec, 0); if (act && act <= secs) g.act = act;
     let exercises = [];
     if (type === 'gym' && sets.length) { exercises = wgSets(sets); g.sets = sets.length; g.reps = sets.reduce((a, x) => a + x.reps, 0); const kg = sets.reduce((a, x) => a + x.reps * x.kg, 0); if (kg) g.kg = Math.round(kg); const w = sets.reduce((a, x) => a + x.sec, 0); if (w && w <= secs) g.act = Math.round(w); }
@@ -3236,9 +3240,11 @@ let impMsg = '', impQ = null;   // impQ: sessions llegides que esperen saber qui
 // Grau del rellotge: Garmin en desa un número intern (-1 = sense grau). S.wv recorda quin V és cada número; amb dos que quadrin, la resta es dedueix sola
 const V_COL = ['Verd', 'Verd', 'Verd', 'Blau', 'Lila', 'Marró', 'Vermell', 'Blanc'];   // V0-V2 verd … V7 o més blanc
 const vGrade = v => `${V_COL[Math.min(7, v)]} ${v > 7 ? 'difícil' : 'fàcil'}`;
-const wvOff = () => { const o = [...new Set(Object.entries(S.wv || {}).filter(([c]) => +c >= 0).map(([c, v]) => c - v))]; return { o, sure: o.length === 1 && Object.keys(S.wv).length > 1 }; };
-const wvOf = c => { const m = S.wv || {}; if (m[c] != null) return m[c]; const { o, sure } = wvOff(); return c >= 0 && sure ? Math.max(0, c - o[0]) : null; };
-const wgVies = (l, c) => { if (l.length > 1) { const n = l.reduce((a, s) => a + s.routes.filter(x => x.c === c).length, 0); return `${n} ${n === 1 ? 'via' : 'vies'}`; }
+// Els graus de corda van amb una altra escala que els de bloc: es guarden a part (número + 1000; 999 = sense grau)
+const wgRope = c => +c >= 999, wgNo = c => +c === -1 || +c === 999;
+const wvOff = rope => { const e = Object.entries(S.wv || {}).filter(([c]) => !wgNo(c) && wgRope(c) === rope), o = [...new Set(e.map(([c, v]) => c - v))]; return { o, sure: o.length === 1 && e.length > 1 }; };
+const wvOf = c => { const m = S.wv || {}; if (m[c] != null) return m[c]; const { o, sure } = wvOff(wgRope(c)); return !wgNo(c) && sure ? Math.max(0, c - o[0]) : null; };
+const wgVies = (l, c) => { if (l.length > 1) { const n = l.reduce((a, s) => a + s.routes.filter(x => x.c === c).length, 0); return `${n} ${n === 1 ? 'via' : 'vies'}${wgRope(c) ? " d'autos" : ''}`; }
   const v = []; l[0].routes.forEach((x, i) => { if (x.c === c) v.push(i + 1); }); return `${v.length === 1 ? 'Via' : 'Vies'} ${v.join(', ')}`; };
 async function importFit(files) {
   let dup = 0, bad = 0; const l = [];
@@ -3258,12 +3264,12 @@ function impTake(l, dup = 0, bad = 0) {
   impMsg = [dup ? `${dup} ja hi eren` : '', bad ? `${bad} ${bad === 1 ? 'fitxer no vàlid' : 'fitxers no vàlids'}` : ''].filter(Boolean).join(' · ');
   impQ = l; const codes = [...new Set(l.flatMap(s => s.routes.map(x => x.c)))].sort((x, y) => x - y), ask = codes.filter(c => wvOf(c) == null);
   if (!ask.length) return impSave();
-  const { o } = wvOff(), base = o.length ? o[0] : (ask.find(c => c >= 0) ?? 2) - 2;
-  gSheet(`<div class="gbox wgb"><h2>Quin V era?</h2>${ask.map(c => { const d = Math.max(0, Math.min(12, c < 0 ? 2 : c - base)); return `<label class="wgr"><b>${wgVies(l, c)}</b><select id="wg-${c}" data-c="${c}" onchange="wgShift(this)">${[...Array(13)].map((_, v) => `<option value="${v}" ${v === d ? 'selected' : ''}>V${v} · ${V_COL[Math.min(7, v)]}</option>`).join('')}</select></label>`; }).join('')}
+  const bs = r => { const { o } = wvOff(r); return o.length ? o[0] : (ask.find(c => !wgNo(c) && wgRope(c) === r) ?? 2) - 2; };
+  gSheet(`<div class="gbox wgb"><h2>Quin V era?</h2>${ask.map(c => { const d = Math.max(0, Math.min(12, wgNo(c) ? 2 : c - bs(wgRope(c)))); return `<label class="wgr"><b>${wgVies(l, c)}</b><select id="wg-${c}" data-c="${c}" onchange="wgShift(this)">${[...Array(13)].map((_, v) => `<option value="${v}" ${v === d ? 'selected' : ''}>V${v} · ${V_COL[Math.min(7, v)]}</option>`).join('')}</select></label>`; }).join('')}
     <button class="primary" onclick="impGrades()">Importar</button></div>`);
 }
 // En corregir un grau, els de sota s'ajusten igual (els números de Garmin van seguits)
-function wgShift(el) { const l = [...document.querySelectorAll('.wgr select')]; if (+el.dataset.c < 0) return; l.slice(l.indexOf(el) + 1).forEach(s => { s.value = Math.max(0, Math.min(12, +el.value + (s.dataset.c - el.dataset.c))); }); }
+function wgShift(el) { const l = [...document.querySelectorAll('.wgr select')]; if (wgNo(el.dataset.c)) return; l.slice(l.indexOf(el) + 1).filter(s => wgRope(s.dataset.c) === wgRope(el.dataset.c)).forEach(s => { s.value = Math.max(0, Math.min(12, +el.value + (s.dataset.c - el.dataset.c))); }); }
 function impGrades() {
   S.wv = S.wv || {}; delete S.wg; document.querySelectorAll('.wgr select').forEach(e => S.wv[e.dataset.c] = +e.value);
   gClose(); impSave();
@@ -3292,7 +3298,7 @@ function impSave() {
     } else l.push(s);
     ['routes', 'icu', 'auto', 'dur0'].forEach(k => delete s[k]);
   });
-  if (S.wv) delete S.wv[-1];
+  if (S.wv) { delete S.wv[-1]; delete S.wv[999]; }
   const s = l[0];
   if (l.length === 1 && !S.active) {   // una sola sessió nova: s'obre la pantalla d'acabar per revisar-la
     const st = wgStart(s);
@@ -3465,9 +3471,11 @@ function chWatch(B) {
   const sum = (l, f) => l.reduce((a, s) => a + (f(s) || 0), 0), row = (c, n, w, t) => `<div class="chrow chh" style="--mc:${c}"><b>${n}</b><span><u style="width:${w}%"></u></span><em>${t}</em></div>`;
   const z = [0, 0, 0, 0, 0]; wgIn(B, s => s.garmin.z).forEach(s => s.garmin.z.forEach((x, i) => z[i] += x)); const zt = z.reduce((a, b) => a + b, 0), zm = Math.max(...z);
   const cl = wgIn(B, s => s.type === 'escalada' && s.garmin.act), run = wgIn(B, s => s.garmin.km), gy = wgIn(B, s => s.type === 'gym' && s.garmin.reps), kg = gy.filter(s => s.garmin.kg);
+  const mn = l => sum(l, s => (s.split || {}).escalada || s.duration), es = S.sessions.filter(s => { const g = ago(s.date); return g >= 0 && g < B.R && (s.type === 'escalada' || (s.split || {}).escalada); }), rp = es.filter(isRope), bl = es.filter(s => !isRope(s));
   const by = {}; wgIn(B, () => true).forEach(s => (s.climbs || []).forEach(c => { if (c.sec) { const k = c.grade.split(' ')[0]; (by[k] = by[k] || []).push(c); } }));
   const ks = Object.keys(COLORS).filter(k => by[k]), av = (l, k) => { const v = l.filter(x => x[k]); return v.length ? v.reduce((a, x) => a + x[k], 0) / v.length : 0; }, sm = Math.max(1, ...ks.map(k => av(by[k], 'sec')));
   return (zt ? chCard('Zones de pols', `<div class="mbars">${['Molt suau', 'Suau', 'Mitjana', 'Forta', 'Màxima'].map((n, i) => row(Z_COL[i], n, z[i] / zm * 100, chMin(z[i]))).join('')}</div>`, `Fort o més: ${Math.round((z[3] + z[4]) / zt * 100)} % del temps`) : '')
+    + (rp.length ? chCard('Bloc i autos', `<div class="mbars wgc">${[['Bloc', bl, 'var(--accent-soft)'], ['Autos / corda', rp, '#5aa9ff']].map(([n, l, c]) => row(c, n, mn(l) / Math.max(mn(bl), mn(rp), 1) * 100, `${chMin(mn(l))} · ${l.length}×`)).join('')}</div>`, `Autos / corda: ${Math.round(mn(rp) / (mn(bl) + mn(rp) || 1) * 100)} % del temps`) : '')
     + wgCols('Temps escalant', cl, s => Math.round(s.garmin.act / 60 * 10) / 10, s => `${chMin(Math.round(s.garmin.act / 60))} escalant de ${chMin(s.duration)}`, cl.length ? `Escales el ${Math.round(sum(cl, s => s.garmin.act / 60) / sum(cl, s => s.duration) * 100)} % del temps` : '', 'var(--accent-soft)')
     + (ks.length ? chCard('Temps i pols per color', `<div class="mbars wgc">${ks.map(k => row(COLORS[k], k, av(by[k], 'sec') / sm * 100, `${fmtSec(av(by[k], 'sec'))}${av(by[k], 'hr') ? ` · ♥ ${Math.round(av(by[k], 'hr'))}` : ''}`)).join('')}</div>`, 'Mitjana de cada via feta') : '')
     + wgCols('Córrer', run, s => s.garmin.km, s => `${String(s.garmin.km).replace('.', ',')} km${s.garmin.pace ? ` a ${fmtPace(s.garmin.pace)} min/km` : ''}`, run.length ? `${sum(run, s => s.garmin.km).toFixed(1).replace('.', ',')} km · ${fmtPace(sum(run, s => s.duration * 60) / sum(run, s => s.garmin.km))} min/km de mitjana` : '', ACT_COL.correr)
