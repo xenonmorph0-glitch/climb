@@ -1,5 +1,5 @@
 // publica.ps1 canvia aquest número en publicar
-const CACHE = 'climb-202612281611';
+const CACHE = 'climb-202612282118';
 // Les imatges i les llibreries QR es conserven entre versions
 const IMG_CACHE = 'climb-img-1';
 
@@ -28,6 +28,8 @@ const FILES = [
   './exercicis/estiraments-avantbracos.png', './exercicis/mobilitat-canells.png', './exercicis/passejar.png', './exercicis/l-sit.png',
   './exercicis/gat.png', './exercicis/esquena.png', './exercicis/estirament-abdominals.png',
   './exercicis/quadriceps.png', './exercicis/papallona.png', './exercicis/isquios.png', './exercicis/obrir-cames.png',
+  './exercicis/est-coll.png', './exercicis/est-pit-paret.png', './exercicis/est-triceps-dorsal.png', './exercicis/est-genoll-pit.png',
+  './exercicis/est-extensors.png', './exercicis/est-dits-oberts.png', './exercicis/est-canells-pregaria.png',
   './exercicis/multipack.png'
 ];
 

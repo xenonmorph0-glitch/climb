@@ -83,8 +83,50 @@ const BANNER_SEAL = { session: 'mtn', history: 'bars', plan: 'cal', profile: 'us
 // ---------- Mètriques ----------
 // Càrrega de sessió = minuts × esforç percebut (sRPE)
 // Escalada amb autos o corda: l'activitat «Climb Indoor» del rellotge, o totes les vies marcades com a autos
-const isRope = s => !!(s.garmin || {}).rope || (!!(s.climbs || []).length && s.climbs.every(c => c.style === 'autos'));
+const isRope = s => s.k ? s.k === 'autos' : s.parts ? (l => !!l.length && l.every(p => p.k === 'autos'))(s.parts.filter(p => PT[p.k] === 'escalada')) : !!(s.garmin || {}).rope || (!!(s.climbs || []).length && s.climbs.every(c => c.style === 'autos'));
 const typeName = s => s.type === 'escalada' && isRope(s) ? 'Autos / corda' : TYPES[s.type];
+// Una sessió pot tenir diverses activitats: s.parts = [{ k, min, st, en, fitId, garmin }] (k: bloc, autos, gym, correr o casa; st/en: inici i final, ms).
+// Amb una de sola, el garmin i el fitId són a la sessió; amb més, a cada activitat. s.fits: activitats del rellotge que s'han tret (no tornen)
+const PT = { bloc: 'escalada', autos: 'escalada', gym: 'gym', correr: 'correr', casa: 'casa' };
+const KN = { bloc: 'Bloc', autos: 'Autos / corda', gym: 'Gym', correr: 'Córrer', casa: 'A casa' };
+const isRun = e => e.name === 'Correr';
+function partsOf(s) {
+  let l;
+  if (s.parts && s.parts.length) l = s.parts.map(p => ({ ...p, ...(s.parts.length === 1 && s.fitId ? { fitId: s.fitId } : {}), ...(s.parts.length === 1 && s.garmin ? { garmin: s.garmin } : {}) }));
+  else {
+    const kind = t => PT[t] && t !== 'escalada' ? t : isRope(s) ? 'autos' : 'bloc', g = s.garmin, e = s.split ? Object.entries(s.split) : [[s.type, s.duration || 0]];
+    l = e.map(([t, min]) => ({ k: kind(t), min, ...(PT[kind(t)] === 'escalada' && !g ? { auto: 1 } : {}) }));
+    if (g || s.fitId) { const t = g && g.km ? 'correr' : g && (g.rope || (g.act && !g.reps)) ? 'escalada' : s.type, p = l.find(x => PT[x.k] === t) || l[0]; if (g) p.garmin = g; if (s.fitId) p.fitId = s.fitId; }
+  }
+  l.forEach(p => { if (p.fitId && !p.st) p.st = (p.fitId + FIT_EPOCH) * 1000; if (p.st && !p.en) p.en = p.st + p.min * 6e4; });
+  return l;
+}
+function putParts(o, l) {
+  l = l.map(({ auto, cl, ex, ...p }) => p);
+  const t = {}; l.forEach(p => { t[PT[p.k]] = (t[PT[p.k]] || 0) + p.min; });
+  o.duration = l.reduce((a, p) => a + p.min, 0); o.type = Object.keys(t).sort((x, y) => t[y] - t[x])[0];
+  if (Object.keys(t).length > 1) o.split = t; else delete o.split;
+  delete o.garmin; delete o.fitId;
+  if (l.length === 1) { const { garmin, fitId, ...p } = l[0]; if (garmin) o.garmin = garmin; if (fitId) o.fitId = fitId; l = [p]; }
+  o.parts = l; return o;
+}
+const partsName = l => Object.keys(KN).filter(k => l.some(p => p.k === k)).map(k => KN[k]).join(' + ');
+const partsTxt = l => l.map(p => `${KN[p.k]} ${p.min} min`).join(' · ');
+const fitIds = s => [...new Set([s.fitId, ...(s.fits || []), ...(s.parts || []).map(p => p.fitId)].filter(x => x != null))];
+// On és una activitat del rellotge ja importada: ok = amb totes les dades (o treta expressament)
+function fitHit(id) {
+  if (S.active && fitIds(S.active).includes(id)) return { s: S.active, ok: true };
+  const s = S.sessions.find(x => fitIds(x).includes(id)); if (!s) return null;
+  const p = partsOf(s).find(x => x.fitId === id); return { s, ok: !p || !!(p.garmin || {}).v };
+}
+// La sessió repartida en activitats, cada una com si fos una sessió amb els seus minuts, vies, exercicis i dades del rellotge
+function segs(s) {
+  if (!s.parts && !s.split) return [s];
+  const l = partsOf(s), has = k => l.some(p => p.k === k), both = has('bloc') && has('autos'), rest = l.find(p => p.k === 'gym') || l.find(p => p.k !== 'correr') || l[0];
+  return l.map(p => ({ ...s, parts: undefined, split: undefined, k: p.k, type: PT[p.k], duration: p.min, garmin: p.garmin,
+    climbs: l.length === 1 ? s.climbs : PT[p.k] !== 'escalada' ? [] : both ? (s.climbs || []).filter(c => (c.style === 'autos') === (p.k === 'autos')) : s.climbs,
+    exercises: l.length === 1 ? s.exercises : (s.exercises || []).filter(e => (isRun(e) && has('correr') ? 'correr' : rest.k) === p.k) }));
+}
 const loadOf = s => (s.duration || 0) * (s.rpe || 0);
 
 // ---------- Enfoc: esforç, músculs treballats i tipus d'activitat (la millora personal, més que les vies) ----------
@@ -94,14 +136,17 @@ const MUSC = [['dits', 'Dits', '#ef5a3c'], ['esquena', 'Esquena', '#f2c14e'], ['
 const MUSC_CLIMB = { dits: 1, esquena: .8, bracos: .5, core: .5, espatlles: .4, cames: .3 };
 const MUSC_CAT = { 'Dits i antebraços': { dits: 1 }, 'Esquena': { esquena: 1, bracos: .4 }, 'Braços': { bracos: 1 }, 'Core': { core: 1 },
   'Cames i malucs': { cames: 1 }, 'Espatlles i estabilitzadors': { espatlles: 1 }, 'Antagonistes': { antag: 1, espatlles: .3 } };
-const MUSC_HOME = { 'Estiraments 10 min': { cames: .3, espatlles: .3, core: .2, dits: .2 }, 'Foam roller 10 min': { cames: .5, esquena: .5 }, "Estiraments d'avantbraços": { dits: 1 }, 'Mobilitat de canells': { dits: 1 }, 'Passejar 30 min': { cames: 1 }, 'Multipack': { core: 1, cames: 1, bracos: 1, antag: 1, espatlles: .6 }, 'Hangboard a casa': { dits: 1 }, 'Dominades a la barra de casa': { esquena: 1, bracos: .5 }, 'Flexions a casa': { antag: 1, bracos: .3 },
+const MUSC_HOME = { 'Megos Hang': { dits: 1 }, 'Estiraments 10 min': { cames: .3, espatlles: .3, core: .2, dits: .2 }, 'Foam roller 10 min': { cames: .5, esquena: .5 }, "Estiraments d'avantbraços": { dits: 1 }, 'Mobilitat de canells': { dits: 1 }, 'Passejar 30 min': { cames: 1 }, 'Multipack': { core: 1, cames: 1, bracos: 1, antag: 1, espatlles: .6 }, 'Hangboard a casa': { dits: 1 }, 'Dominades a la barra de casa': { esquena: 1, bracos: .5 }, 'Flexions a casa': { antag: 1, bracos: .3 },
   'Fons a la cadira': { bracos: 1, antag: .4 }, 'Esquats a casa': { cames: 1 }, 'Circuit de core a casa': { core: 1 },
   'Mobilitat a casa': { espatlles: .5, cames: .3 }, 'Estiraments a casa': { espatlles: .3, dits: .2, cames: .2 } };
 // Exercicis que compta el rellotge: categoria de Garmin → nom de l'exercici a l'app (els que no hi són, amb els seus músculs a WG_MUSC)
 const WG_EX = { 0: 'Press banca', 1: 'Elevacions de bessons', 3: 'Caminar amb pes', 4: 'Llenyataire', 5: 'Abdominals', 6: 'Abdominals', 7: 'Curl de bíceps amb manuelles', 8: 'Pes mort', 9: 'Obertures de pit', 10: 'Pont de glutis', 11: 'Mobilitat de malucs', 12: 'Balanceig de maluc', 13: 'Hiperextensions', 14: 'Elevacions laterals', 15: 'Curl de cames', 16: 'Elevacions de cames estirat', 17: 'Zancades', 18: 'Halterofília', 19: 'Planxa', 20: 'Salts', 21: 'Dominades', 22: 'Flexions', 23: 'Remada amb manuelles', 24: "Press d'espatlles amb manuelles", 25: 'Rotació externa amb goma', 26: "Encongiments d'espatlles", 27: 'Abdominals', 28: 'Esquats', 29: 'Cos sencer', 30: 'Extensions de tríceps amb goma' };
 const WG_MUSC = { 'Caminar amb pes': { dits: 1, core: .6, cames: .4 }, 'Llenyataire': { core: 1 }, 'Pes mort': { cames: 1, esquena: .6, core: .4, dits: .3 }, 'Obertures de pit': { antag: 1 }, 'Balanceig de maluc': { cames: 1, core: .5 }, 'Hiperextensions': { core: 1, cames: .5 }, 'Elevacions laterals': { espatlles: 1 },
   'Curl de cames': { cames: 1 }, 'Halterofília': { cames: 1, espatlles: .6, esquena: .5 }, 'Salts': { cames: 1 }, "Encongiments d'espatlles": { esquena: 1 }, 'Cos sencer': { cames: 1, core: .7, espatlles: .6, esquena: .6, antag: .5, bracos: .5 }, 'Sèries del rellotge': { esquena: 1, bracos: .7, core: .7, antag: .7, cames: .7, espatlles: .6 } };
+// Els estiraments guiats no compten com a múscul treballat dins d'una sessió (hi restarien pes a l'escalada)
+const isStretch = n => { const g = packOf(n); return !!g && g !== 'pack'; };
 function muscOf(name) {
+  if (packOf(name)) return MUSC_MP[packOf(name)];
   if (WG_MUSC[name]) return WG_MUSC[name];
   if (MUSC_HOME[name]) return MUSC_HOME[name];
   if (PLAN_CATALOG['Escalada'].includes(name)) return MUSC_CLIMB;
@@ -114,23 +159,28 @@ function spread(parts, L) {
   parts.forEach(p => { const t = Object.values(p).reduce((a, b) => a + b, 0) || 1; Object.entries(p).forEach(([k, v]) => { r[k] = (r[k] || 0) + L * v / t / parts.length; }); });
   return r;
 }
-const HOME_MIN = 10, HOME_RPE = 6, HOME_RPE_BY = { 'Hangboard a casa': 7, 'Dominades a la barra de casa': 7, 'Multipack': 6 };   // un entreno a casa compta com ~10 min a esforç 6
+const HOME_MIN = 10, HOME_RPE = 6, HOME_RPE_BY = { 'Hangboard a casa': 7, 'Dominades a la barra de casa': 7, 'Multipack': 6, 'Megos Hang': 8, 'Estiraments globals': 2, 'Estiraments post-escalada': 2 };   // un entreno a casa compta com ~10 min a esforç 6
 // Totes les activitats entre fa `to` i fa `from` dies: sessions i entrenos a casa, amb tipus, minuts, esforç, càrrega i músculs
 // Dies sencers enrere (0 = avui), sense dependre de l'hora ni dels canvis d'hora
 const ago = d => { const n = new Date(); return Math.round((new Date(n.getFullYear(), n.getMonth(), n.getDate()) - new Date(d + 'T00:00:00')) / 864e5); };
 function acts(from, to) {
   const inR = d => { const x = ago(d); return x >= from && x < to; }, out = [];
   // Una sessió amb escalada i gym compta com dues activitats, cada una amb els seus minuts
-  S.sessions.filter(s => inR(s.date)).flatMap(s => !s.split ? [s] : Object.entries(s.split).map(([type, duration]) => ({ ...s, type, duration, climbs: type === 'escalada' ? s.climbs : [], exercises: type === 'gym' || !s.split.gym ? s.exercises : [] }))).forEach(s => {
-    const L = loadOf(s), ex = (s.exercises || []).filter(e => muscOf(e.name)), parts = ex.map(e => muscOf(e.name)), names = ex.map(e => e.name);
+  S.sessions.filter(s => inR(s.date)).flatMap(s => s.parts ? segs(s) : !s.split ? [s] : Object.entries(s.split).map(([type, duration]) => ({ ...s, type, duration, climbs: type === 'escalada' ? s.climbs : [], exercises: type === 'gym' || !s.split.gym ? s.exercises : [] }))).forEach(s => {
+    const L = loadOf(s), ex = (s.exercises || []).filter(e => !isStretch(e.name) && e.name !== 'Megos Hang' && muscOf(e.name)), parts = ex.map(e => muscOf(e.name)), names = ex.map(e => e.name);
     if (s.type === 'escalada' || (s.climbs || []).length) { parts.unshift(MUSC_CLIMB); names.unshift(''); }
     if ((s.tired || []).length) parts.push(Object.fromEntries(s.tired.map(k => [k, 1])));   // els músculs que has marcat com a cansats pesen més
-    out.push({ type: TYPES[s.type] ? s.type : 'escalada', date: s.date, min: s.duration || 0, rpe: s.rpe || 0, load: L, m: parts.length ? spread(parts, L) : {}, x: parts.reduce((r, p, i) => fine(spread([p], L / parts.length), names[i], r), {}) });
+    // El Megos Hang ja és dins dels minuts de la sessió: s'emporta només la part de l'esforç que li toca pel que dura
+    const hg = (s.exercises || []).some(e => e.name === 'Megos Hang'), f = !hg ? 0 : parts.length ? Math.min(1, homeMin('Megos Hang') / (s.duration || 1)) : 1, R = L * (1 - f), D = MUSC_HOME['Megos Hang'];
+    const m = parts.length ? spread(parts, R) : {}, x = parts.reduce((r, p, i) => fine(spread([p], R / parts.length), names[i], r), {});
+    if (hg) { Object.entries(spread([D], L * f)).forEach(([k, v]) => { m[k] = (m[k] || 0) + v; }); fine(spread([D], L * f), 'Megos Hang', x); }
+    const type = TYPES[s.type] ? s.type : 'escalada';
+    out.push({ type, k: type === 'escalada' ? isRope(s) ? 'autos' : 'bloc' : type, date: s.date, min: s.duration || 0, rpe: s.rpe || 0, load: L, m, x });
   });
   (S.homeLog || []).filter(h => inR(h.date)).forEach(h => {
     const mn = h.min || HOME_MIN, rp = h.rpe || HOME_RPE_BY[h.name] || HOME_RPE, L = mn * rp, p = h.g ? MUSC_MP[h.g] : muscOf(h.name);
-    out.push({ type: 'casa', date: h.date, min: mn, rpe: rp, load: L, m: p ? spread([p], L) : {},
-      x: h.g || h.name === 'Multipack' ? Object.fromEntries(Object.entries(fineMp()).map(([k, v]) => [k, v * L])) : p ? fine(spread([p], L), h.name) : {} });
+    out.push({ type: 'casa', k: 'casa', date: h.date, min: mn, rpe: rp, load: L, m: p ? spread([p], L) : {},
+      x: h.g || h.name === 'Multipack' ? Object.fromEntries(Object.entries(fineMp(h.g || 'pack')).map(([k, v]) => [k, v * L])) : p ? fine(spread([p], L), h.name) : {} });
   });
   return out;
 }
@@ -152,6 +202,57 @@ const actChips = list => {
   const by = {}; list.forEach(a => { (by[a.type] = by[a.type] || { n: 0, min: 0 }); by[a.type].n++; by[a.type].min += a.min; });
   return Object.keys(TYPES).filter(t => by[t]).map(t => `<span class="achip" style="--ac:${ACT_COL[t]}"><i></i>${TYPES[t]}<b>${by[t].n}×</b><small>${Math.round(by[t].min)} min</small></span>`).join('');
 };
+// Zona bona: l'esforç que et convé cada setmana per millorar sense passar-te. Surt de les 4 setmanes anteriors i s'hi adapta:
+// si vas quedar dins, puja una mica; si et vas passar, afluixa; i la d'ara també baixa si estàs cansat o tens dolor. No canvia més d'un 12 % per setmana.
+const Z_LO = .85, Z_HI = 1.2, Z_MAX = 1.5;
+function effortZone(pain) {
+  const first = Math.max(-1, ...[...trainedDates()].map(ago)), n = Math.min(30, Math.floor(first / 7) + 1); if (first < 21) return null;
+  const w = Array(n).fill(0); acts(0, n * 7).forEach(a => { w[Math.floor(ago(a.date) / 7)] += a.load; }); w.reverse();   // de la més antiga a la d'ara
+  const c = [], min = 150;
+  w.forEach((_, i) => {
+    if (!i) return c.push(Math.max(min, w.slice(0, 4).reduce((a, b) => a + b, 0) / Math.min(4, n)));
+    const s = Math.max(0, i - 4), l = w.slice(s, i).map((x, j) => Math.min(x, c[s + j] * Z_MAX)), q = w[i - 1] / c[i - 1], f = q > Z_MAX ? .85 : q > Z_HI ? .95 : q >= Z_LO ? 1.06 : 1;
+    const v = c[i - 1] * .6 + l.reduce((a, b) => a + b, 0) / l.length * f * .4; c.push(Math.max(min, c[i - 1] * .88, Math.min(c[i - 1] * 1.12, v)));
+  });
+  const k = c.length - 1, b = wellBad(); c[k] *= Math.max(.8, (b > 1 ? .85 : b ? .93 : 1) * (pain >= 5 ? .85 : 1) * (deloadAsk() ? .8 : 1));   // si toca descarregar, també baixa
+  return [...Array(8)].map((_, i) => c[k - 7 + i] || 0);
+}
+// Esforç de 8 setmanes en línia, amb la zona bona de cada setmana
+function estLine(wk, back, z) {
+  const zi = z.map((b, i) => b ? i : -1).filter(i => i >= 0);
+  const mx = Math.max(1, ...wk, ...z.map(b => b * Z_HI)) * 1.04, X = i => 12 + i * 272 / 7, Y = v => 138 - v / mx * 122;
+  const st = (v, b) => !b ? ['', '#a39a8c'] : v > b * Z_MAX ? ['massa', '#e86a62'] : v > b * Z_HI ? ['fort', '#f2c14e'] : v < b * Z_LO ? ['suau', '#6fb4ff'] : ['al punt', '#3fd1a4'];
+  const cs = wk.map((v, i) => st(v, z[i])), P = wk.map((v, i) => [X(i), Y(v)]), ln = smooth(P);
+  const gx = (id, x1, x2, s) => `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${x1.toFixed(1)}" y1="0" x2="${x2.toFixed(1)}" y2="0">${s}</linearGradient>`;
+  return `<p class="chr" aria-live="polite">Esforç: ${Math.round(wk[7])}</p><svg class="chs" viewBox="0 0 296 146" role="img" aria-label="Esforç de les últimes 8 setmanes">
+    <defs>${gx('esl', X(0), X(7), cs.map((c, i) => `<stop offset="${(i / 7).toFixed(3)}" stop-color="${c[1]}"/>`).join(''))}
+      <linearGradient id="esa" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient><mask id="esm"><rect width="296" height="146" fill="url(#esa)"/></mask></defs>
+    ${zi.length > 1 ? `<path class="ezn" d="${smooth(zi.map(i => [X(i), Y(z[i] * Z_HI)]))}L${smooth(zi.map(i => [X(i), Y(z[i] * Z_LO)]).reverse()).slice(1)}Z"/>` : ''}
+    <path fill="url(#esl)" mask="url(#esm)" d="${ln}L${X(7)},144L${X(0)},144Z"/>
+    <path class="eln" stroke="url(#esl)" d="${ln}"/>
+    ${P.map(([x, y], i) => `<g class="chp${i === 7 ? ' ara' : ''}" data-t="${chDay(back((7 - i) * 7 + 6))} – ${chDay(back((7 - i) * 7))}: ${Math.round(wk[i])}${cs[i][0] ? ` · ${cs[i][0]}` : ''}"><rect x="${(x - 19.4).toFixed(1)}" y="0" width="38.8" height="146"/><line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="6" y2="144"/>${i === 7 ? `<circle class="halo" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="11" style="fill:${cs[i][1]}"/>` : ''}<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${i === 7 ? 6 : 4}" style="fill:${cs[i][1]}"/></g>`).join('')}</svg>
+    <div class="wkl"><span>${chDay(back(55))}</span>${zi.length > 1 ? '<span class="ezl"><i></i>zona bona</span>' : ''}<span>ara</span></div>`;
+}
+// Corba suau que passa per tots els punts sense passar-se'n mai per sobre ni per sota
+function smooth(p) {
+  const n = p.length, F = v => v.toFixed(1); if (n < 2) return `M${p.map(q => q.map(F)).join(' ')}`;
+  const d = p.slice(1).map((q, i) => (q[1] - p[i][1]) / (q[0] - p[i][0])), m = p.map((_, i) => !i ? d[0] : i === n - 1 ? d[n - 2] : d[i - 1] * d[i] <= 0 ? 0 : 2 * d[i - 1] * d[i] / (d[i - 1] + d[i]));
+  return `M${F(p[0][0])},${F(p[0][1])}` + p.slice(1).map((q, i) => { const a = p[i], h = (q[0] - a[0]) / 3; return `C${F(a[0] + h)},${F(a[1] + m[i] * h)} ${F(q[0] - h)},${F(q[1] - m[i + 1] * h)} ${F(q[0])},${F(q[1])}`; }).join('');
+}
+// Inici · Estat: com va la setmana respecte del que fas de costum, els dies entrenats i l'esforç de les últimes 8 setmanes
+function viewEstat() {
+  const m = metrics(), st = streakStats(), target = st.planned || S.profile.days || 3, z = effortZone(m.pain) || Array(8).fill(0), r = z[7] ? m.l7 / z[7] : 0, dset = trainedDates(), ti = (new Date().getDay() + 6) % 7;
+  const back = n => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - n); return ymd(d); };
+  const [name, cls] = !r ? ['', ''] : r > Z_MAX ? ['Massa càrrega', 'bad'] : r > Z_HI ? ['Setmana forta', 'warn'] : r < Z_LO ? ['Setmana suau', 'low'] : ['Al punt', 'ok'];
+  const lo = Math.ceil(z[7] * Z_LO), hi = Math.round(z[7] * Z_HI), v = Math.round(m.l7), wk = [...Array(8)].map((_, i) => actSum(acts((7 - i) * 7, (8 - i) * 7)).load), any = wk.some(Boolean);
+  const days = 'dl dt dc dj dv ds dg'.split(' ').map((n, i) => { const on = i <= ti && dset.has(back(ti - i)), pl = planDay(i).length; return `<i class="${on ? 'on' : pl && i >= ti ? 'pl' : ''}${i === ti ? ' now' : ''}"><u>${on ? ic('check') : ''}</u><small>${n}</small></i>`; }).join('');
+  return `<div class="card chc est"><div class="cardhead"><h2>Estat</h2>${deloadOn() ? '<span class="tag ok">Descàrrega</span>' : ''}${m.pain >= 5 ? `<span class="tag bad">Dolor ${m.pain}/10</span>` : ''}</div>
+    ${deloadOn() ? `<div class="esh ok"><b>Afluixa</b><span>Fins a ${S.deload.cap} d'esforç</span></div>` : r || z[7] ? `<div class="esh ${cls || 'low'}"><b>${name || 'Setmana suau'}</b><span>${r > Z_HI ? `${v - hi} per sobre de la zona bona` : r < Z_LO ? `Et falten ${Math.max(1, lo - v)} d'esforç per la zona bona` : 'Dins de la zona bona'}</span></div>
+    <div class="esg" role="img" aria-label="${name || 'Setmana suau'}"><u style="left:${Math.max(2, Math.min(98, r * 50)).toFixed(1)}%"></u></div>` : ''}
+    <div class="esw"><div class="esd" role="img" aria-label="${st.thisWeek} de ${target} dies aquesta setmana">${days}</div><div class="esn"><b>${st.thisWeek}<small>/${target}</small></b><span>dies</span></div></div>
+    ${st.streak > 1 ? `<div class="ess"><svg class="flame" viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="flg" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#d03a23"/><stop offset=".6" stop-color="#ee6a2c"/><stop offset="1" stop-color="#f2b84b"/></linearGradient></defs><path d="M12 1.5c.6 4.2 6.2 6.6 6.2 12.7a6.2 6.2 0 0 1-12.4 0c0-3 1.8-4.6 2.4-7.4 1.9 1.1 3 2.3 3.2 4.3 1.2-2.6 1.1-6.2.6-9.6z" fill="url(#flg)"/><path d="M12 22.2a3.3 3.3 0 0 1-3.3-3.3c0-2.1 1.9-3.2 3.3-5.3 1.4 2.1 3.3 3.2 3.3 5.3a3.3 3.3 0 0 1-3.3 3.3z" fill="#f7dc8a"/></svg><b>${st.streak}</b> setmanes seguides</div>` : ''}
+    ${any ? `<div class="esc">${estLine(wk, back, z)}</div>` : ''}</div>`;
+}
 // Inici: el que has treballat els últims 7 dies (esforç, temps, intensitat, activitats i músculs) comparat amb els 7 anteriors
 function viewFocus() {
   const a = acts(0, 7), p = acts(7, 14), c = actSum(a), q = actSum(p);
@@ -229,7 +330,8 @@ function banner() {
   if (tab === 'session') {
     const a = S.active;
     label = a ? (TYPES[a.type] || 'Escalada') : 'Avui';
-    if (!a) big = picking ? 'Escalfament' : 'Sessió';
+    if (a && a.fin && a.parts) { label = partsName(a.parts); big = chMin(a.parts.reduce((x, p) => x + p.min, 0)); }
+    else if (!a) big = picking ? 'Escalfament' : 'Sessió';
     else if (a.type === 'correr') big = `${((a.garmin || {}).km || 0).toFixed(1).replace('.', ',')} km`;
     else if (a.type !== 'escalada') { const n = (a.exercises || []).length; big = `${n} ${n === 1 ? 'exercici' : 'exercicis'}`; }
     else { const n = a.climbs.length; big = `${n} ${n === 1 ? 'via' : 'vies'}`; }
@@ -311,37 +413,24 @@ function render() {
 // Un exercici del pla ja està fet avui? (a casa: apuntat; escalada: hi ha sessió d'escalada; gym: surt en una sessió d'avui)
 function dtiName(b) { const p = b.closest('.hday').querySelector('.dtn'), on = p.textContent !== b.dataset.n; p.textContent = on ? b.dataset.n : ''; b.parentNode.querySelectorAll('button').forEach(x => x.classList.toggle('on', on && x === b)); }
 function doneToday(name) {
-  if (isHomeEx(name)) return homeOn(name).length > 0;
+  if (isHomeEx(name)) return homeOn(name).length > 0 || S.sessions.some(s => s.date === today() && (s.exercises || []).some(e => e.name === name)) || !!(S.active && S.active.date === today() && (S.active.extra || []).includes(name));
   const ss = S.sessions.filter(s => s.date === today());
   return isClimbEx(name) ? ss.some(s => s.type === 'escalada' || (s.split && s.split.escalada)) : ss.some(s => (s.exercises || []).some(e => e.name === name));
 }
 // ---------- Inici ----------
 function viewHome() {
-  const m = metrics();
-  const [state, cls] = deloadOn() ? ['Descàrrega', 'ok'] : m.acwr === 0 ? ['Sense dades', ''] : m.acwr > 1.5 ? ['Sobrecàrrega', 'bad'] : m.acwr > 1.3 ? ['Alerta', 'warn'] : m.acwr < 0.8 ? ['Poca càrrega', 'warn'] : ['Òptim', 'ok'];
-  // Càrrega de les últimes 8 setmanes
-  const weeks = [...Array(8)].map((_, i) => actSum(acts((7 - i) * 7, (8 - i) * 7)).load);
-  const max = Math.max(1, ...weeks);
   const todayIdx = (new Date().getDay() + 6) % 7;
   const items = planDay(todayIdx), left = items.filter(n => !doneToday(n)).length;
   const dt = new Date().toLocaleDateString('ca-ES', { weekday: 'long', day: 'numeric', month: 'long' });
   const arrow = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6"/></svg>';
-  // Anells d'estat: setmana (dies entrenats / dies del pla), càrrega (ràtio aguda:crònica) i recuperació (son i sensació, 7 dies)
-  const st = streakStats(), target = st.planned || S.profile.days || 3;
-  const rv = recs().filter(r => daysAgo(r.date) < 7).flatMap(r => [r.sleep, r.feel]).filter(Boolean), rAvg = rv.length ? rv.reduce((a, b) => a + b, 0) / rv.length : null;
-  const ring = (f, txt, label, color) => `<div class="ring"><svg viewBox="0 0 100 100" role="img" aria-label="${label}: ${txt}"><circle class="bg" cx="50" cy="50" r="40"/>${f > 0 ? `<circle class="fg" cx="50" cy="50" r="40" stroke="${color}" stroke-dasharray="${(251.3 * Math.min(1, f)).toFixed(1)} 251.3"/>` : ''}<text x="50" y="58">${txt}</text></svg><small>${label}</small></div>`;
-  const dset = trainedDates();
-  const d7 = [...Array(7)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - (6 - i)); return dset.has(ymd(d)); });
-  const bi = GRADES.indexOf(m.best);
-  const loadColor ={ ok: 'var(--ok)', warn: 'var(--warn)', bad: 'var(--bad)' }[cls] || 'var(--muted)';
   return `
   ${testHome()}<div class="hero">
     <span class="vert" aria-hidden="true"></span>${eyeSvg()}
     <div class="date">${S.profile.name ? `${esc(S.profile.name)} · ` : ''}${dt}</div>
-    <div class="big">${S.active ? 'Sessió en curs' : !items.length ? 'Dia de descans' : left ? 'Avui toca' : 'Fet per avui'}</div>
+    <div class="big">${S.active ? S.active.edit ? 'Per completar' : 'Sessió en curs' : !items.length ? 'Dia de descans' : left ? 'Avui toca' : 'Fet per avui'}</div>
     <p class="sub">${!items.length ? '' : left === items.length || !left ? `${items.length} ${items.length === 1 ? 'exercici' : 'exercicis'}` : `Et ${left === 1 ? 'queda' : 'queden'} ${left} de ${items.length}`}</p>
     <span class="hanko" aria-hidden="true">${ic('eye')}</span>
-    ${S.active ? `<button class="start" onclick="go('session')">Continuar sessió ${arrow}</button>` : `<button class="start" onclick="startSession()">Començar sessió ${arrow}</button>`}
+    ${S.active ? `<button class="start" onclick="go('session')">${S.active.edit ? 'Completar' : 'Continuar'} sessió ${arrow}</button>` : `<button class="start" onclick="startSession()">Començar sessió ${arrow}</button>`}
   </div>
   ${viewDeload()}
   <div class="card day hday ${items.length ? '' : 'rest'}"><img class="lily" src="lliri.png" alt="" aria-hidden="true">
@@ -356,26 +445,7 @@ function viewHome() {
     ${phaseBar(j.phase)}
     <p class="muted" style="margin:8px 0">Fase ${j.phase}/${REHAB.length} · ${injChecks(j).length}/${REHAB[j.phase - 1].ex.length} fets</p>
     <button class="small" onclick="go('plan')">Obrir</button></div>`).join('')}
-  <div class="card">
-    <h2>Estat</h2>
-    <div class="rings">${ring(st.thisWeek / target, `${st.thisWeek}/${target}`, 'Setmana', 'var(--accent-soft)')}${ring(m.acwr / 2, m.acwr ? m.acwr.toFixed(1) : '—', 'Càrrega', loadColor)}${rAvg ? ring(rAvg / 5, rAvg.toFixed(1), 'Recuperació', 'var(--ok)') : (() => {
-      // Sense dades de recuperació: intensitat mitjana (esforç per minut) dels últims 7 dies
-      const s7 = actSum(acts(0, 7));
-      return ring(s7.rpe / 10, s7.rpe ? s7.rpe.toFixed(1) : '—', 'Intensitat', 'var(--ok)');
-    })()}</div>
-    <div class="stats" style="grid-template-columns:repeat(2,1fr)">
-      <div class="stat"><div class="g7" aria-hidden="true">${d7.map(on => `<i class="${on ? 'on' : ''}"></i>`).join('')}</div><b>${m.count7}</b><span>7 dies</span></div>
-      <div class="stat"><svg class="flame${st.streak ? '' : ' off'}" viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="flg" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#d03a23"/><stop offset=".6" stop-color="#ee6a2c"/><stop offset="1" stop-color="#f2b84b"/></linearGradient></defs><path d="M12 1.5c.6 4.2 6.2 6.6 6.2 12.7a6.2 6.2 0 0 1-12.4 0c0-3 1.8-4.6 2.4-7.4 1.9 1.1 3 2.3 3.2 4.3 1.2-2.6 1.1-6.2.6-9.6z" fill="url(#flg)"/><path d="M12 22.2a3.3 3.3 0 0 1-3.3-3.3c0-2.1 1.9-3.2 3.3-5.3 1.4 2.1 3.3 3.2 3.3 5.3a3.3 3.3 0 0 1-3.3 3.3z" fill="#f7dc8a"/></svg><b>${st.streak}</b><span>ratxa</span></div>
-    </div>
-    <p class="muted"><span class="tag ${cls}">${state}</span>${m.pain >= 5 ? ` <span class="tag bad">Dolor ${m.pain}/10</span>` : ''}</p>
-    ${(() => {
-      const any = weeks.some(w => w > 0), ghost = [34, 48, 40, 58, 46, 64, 52, 72];
-      return `<div class="wkp${any ? '' : ' empty'}">
-      <div class="wkh"><span>Càrrega setmanal</span><span>8 setmanes</span></div>
-      <div class="wk">${weeks.map((w, i) => `<i class="${i === 7 ? 'now' : ''}${w > 0 ? ' has' : ''}" style="--k:${i};height:${any ? Math.max((w / max) * 100, 12) : ghost[i]}%"></i>`).join('')}${any ? '' : '<em>Encara no hi ha sessions</em>'}</div>
-      <div class="wkl"><span>fa 8 setmanes</span><span>ara</span></div></div>`;
-    })()}
-  </div>
+  ${viewEstat()}
   ${viewGacha()}`;
 }
 
@@ -633,33 +703,39 @@ function delCancel() { delAsk = -1; render(); }
 function delConfirm(i) { itvPresets.splice(i, 1); delAsk = -1; saveItv(); render(); }
 function itvStart() {
   if (itvRun) return itvStop();
+  itvSeq++;
   itvDone = false;
   audioOn();   // desbloqueja l'àudio amb el toc de l'usuari (al mòbil, si no, el primer pit pot no sonar o arribar tard)
   itvRun = { phase: 'ready', rep: 1, set: 1, end: Date.now() + 3000, last: null, warned: false };
   clearTimeout(itvTimer); itvTick(); wakeSync();
 }
+// En acabar, torna sol a la Sessió, si entremig no s'ha començat res més
+let itvSeq = 0;
+function itvBack() { const q = itvSeq; setTimeout(() => { if (q === itvSeq && !itvRun && !mp && tab === 'timer') go('session'); }, 2600); }
 function itvStop() {
   clearTimeout(itvTimer); itvRun = null; itvSync(); wakeSync();
   // Entreno a casa (fora de la sessió): queda apuntat i torna a la pestanya Sessió
   if (itvDone && itvFrom && itvFrom.tab === 'casa') {
     const nm = itvFrom.name; homeAdd(nm, { min: Math.max(1, Math.round((itv.sets * (itv.reps * itv.work + (itv.reps - 1) * itv.rest) + (itv.sets - 1) * itv.setRest) / 60)) }); itvFrom = null; itvSync();
     toast(`+${G_HOME} tirades · ${homeOn(nm).length}/${homeMax(nm)}`);
-    if (tab !== 'timer') render(); else setTimeout(() => { if (!itvRun && tab === 'timer') go('session'); }, 2600);
+    if (tab !== 'timer') render(); else itvBack();
     return;
   }
   // Si el temporitzador s'ha acabat sol i venia d'un exercici de la sessió (ex. l'hangboard), el marca fet i torna sol
   if (itvDone && itvFrom && itvFrom.tab === 'session' && S.active) {
-    const a = S.active; a.gymDone = a.gymDone || {}; a.gymDone[itvFrom.name] = true;
+    const a = S.active; if (SES_EX.includes(itvFrom.name)) sesExMark(itvFrom.name, true); else { a.gymDone = a.gymDone || {}; a.gymDone[itvFrom.name] = true; }
     // Premi: 10 tirades del gacha, una vegada per sessió
     const paid = !a.hangPaid; if (paid) { a.hangPaid = true; gs().wbonus += G_HANG_BONUS; }
     syncGym(); itvFrom = null; itvSync();
     toast(paid ? `+${G_HANG_BONUS} tirades` : 'Fet');
-    if (tab !== 'timer') render(); else setTimeout(() => { if (!itvRun && tab === 'timer') go('session'); }, 2600);
+    if (tab !== 'timer') render(); else itvBack();
   }
 }
 // Timers predefinits per a exercicis concrets (treball, descans, repeticions, sèries, descans entre sèries)
 const HANGBOARD_EX = 'Hangboard a casa';
 const EX_PRESETS = {
+  // Megos Hang: 5 × 7 s penjat / 3 s descans, 4 cops, amb 3 min entre sèries
+  'Megos Hang': { work: 7, rest: 3, reps: 5, sets: 4, setRest: 180 },
   [HANGBOARD_EX]: { work: 10, rest: 50, reps: 10, sets: 1, setRest: 0 },
   // Dominades: 10 sèries de 30 s d'activitat amb 1 min de descans
   'Dominades a la barra de casa': { work: 30, rest: 60, reps: 10, sets: 1, setRest: 0 }
@@ -805,11 +881,21 @@ function viewSessionIdle() {
 }
 // Músculs que treballa la sessió en curs (segons el tipus i els exercicis fets)
 function sessMusc(a) {
-  const parts = (a.exercises || []).map(e => muscOf(e.name)).filter(Boolean);
+  const parts = (a.exercises || []).filter(e => !isStretch(e.name)).map(e => muscOf(e.name)).filter(Boolean);
   if (a.type === 'escalada' || a.climbs.length) parts.unshift(MUSC_CLIMB);
   const m = parts.length ? spread(parts, 1) : {}, l = MUSC.filter(([k]) => m[k]).sort((x, y) => m[y[0]] - m[x[0]]);
   return l.length ? `<div class="mchips">${l.map(([k, n, c]) => `<span style="--mc:${c};--o:${(.45 + m[k] * 1.6).toFixed(2)}"><i></i>${n}</span>`).join('')}</div>` : '';
 }
+// Afegir vies amb un toc i la llista de les apuntades: serveix durant la sessió i a la pantalla d'acabar
+const viesForm = (a, pick) => `<div class="cardhead"><h2 style="opacity:0;height:0;margin:0"></h2>
+      <button class="starbtn ${pick.first ? 'on' : ''}" aria-label="Primer cop" aria-pressed="${!!pick.first}" title="Primer cop" onclick="toggleFirst(this)">${ic('star')}</button></div>
+    ${tilePick('style', STYLES, pick.style || 'bloc', 'two')}
+    ${tilePick('result', RESULTS, pick.result || 'flash', 'three')}
+    <p class="muted qhint">Toca el grau per afegir la via</p>
+    <div class="qgrid">${Object.entries(COLORS).map(([c, hex]) => LEVELS.map(l => { const g = `${c} ${l}`, n = a.climbs.filter(x => x.grade === g).length;
+      return `<button class="qg${l === LEVELS[1] ? ' hard' : ''}" style="--c:${hex}" onclick="quickClimb('${g}')" aria-label="Afegir ${g}"><i></i><span>${c}<small>${l}</small></span>${n ? `<em>${n}</em>` : ''}</button>`; }).join('')).join('')}</div>
+    <ul class="list qlist">${a.climbs.map((c, i) => [c, i]).reverse().map(([c, i]) => `<li><span>${dot(c.grade)}<b>${c.grade}</b> <span class="ics">${ic(c.style)}${ic(c.result)}${c.first ? ic('star') : ''}</span></span>
+      <button class="small danger" aria-label="Esborrar" onclick="S.active.climbs.splice(${i},1);save();render()">${ic('x')}</button></li>`).join('')}</ul>`;
 function viewSession() {
   const a = S.active;
   if (picking) return viewWarmups();
@@ -817,7 +903,7 @@ function viewSession() {
   if (a && a.fin) return viewFinish(a);
   if (!a && startAsk) return run + viewStartAsk();
   if (run && !a) return run + viewHomeCard() + viewSessionIdle();
-  if (!a) return `<div class="card"><button class="primary" style="width:100%" onclick="startSession()">${ic('play')}Començar sessió</button>${pastAsk ? '' : viewPastAsk()}</div>${pastAsk ? viewPastAsk() : ''}${viewHomeCard()}${viewSessionIdle()}`;
+  if (!a) return `<div class="card"><button class="primary" style="width:100%" onclick="startSession()">${ic('play')}Començar sessió</button>${pastAsk ? '' : viewPastAsk()}</div>${pendCard()}${pastAsk ? viewPastAsk() : ''}${viewHomeCard()}${viewSessionIdle()}`;
   const pick = a.pick || (a.pick = { color: 'Verd', level: 'fàcil', style: isRope(a) ? 'autos' : 'bloc' });
   return run + `
   <div class="card">
@@ -831,17 +917,10 @@ function viewSession() {
       <button onclick="startRest(300)">5:00</button><button aria-label="Tancar" onclick="restEnd=0;tick()">${ic('x')}</button>
     </div>`}
   </div>
+  ${a.type === 'casa' ? '' : viewSesEx(a)}
   ${a.type === 'escalada' ? `${climbToday().length ? `<div class="card"><h2>Escalada d'avui</h2>
     <ul class="list">${climbToday().map(n => `<li>${exLabel(n)}</li>`).join('')}</ul></div>` : ''}<details class="card vdet"><summary><h2>Vies <small class="muted">${a.climbs.length || ''}</small></h2>${ic('right')}</summary>
-    <div class="cardhead"><h2 style="opacity:0;height:0;margin:0"></h2>
-      <button class="starbtn ${pick.first ? 'on' : ''}" aria-label="Primer cop" aria-pressed="${!!pick.first}" title="Primer cop" onclick="toggleFirst(this)">${ic('star')}</button></div>
-    ${tilePick('style', STYLES, pick.style || 'bloc', 'two')}
-    ${tilePick('result', RESULTS, pick.result || 'flash', 'three')}
-    <p class="muted qhint">Toca el grau per afegir la via</p>
-    <div class="qgrid">${Object.entries(COLORS).map(([c, hex]) => LEVELS.map(l => { const g = `${c} ${l}`, n = a.climbs.filter(x => x.grade === g).length;
-      return `<button class="qg${l === LEVELS[1] ? ' hard' : ''}" style="--c:${hex}" onclick="quickClimb('${g}')" aria-label="Afegir ${g}"><i></i><span>${c}<small>${l}</small></span>${n ? `<em>${n}</em>` : ''}</button>`; }).join('')).join('')}</div>
-    <ul class="list qlist">${a.climbs.map((c, i) => [c, i]).reverse().map(([c, i]) => `<li><span>${dot(c.grade)}<b>${c.grade}</b> <span class="ics">${ic(c.style)}${ic(c.result)}${c.first ? ic('star') : ''}</span></span>
-      <button class="small danger" aria-label="Esborrar" onclick="S.active.climbs.splice(${i},1);save();render()">${ic('x')}</button></li>`).join('')}</ul>
+    ${viesForm(a, pick)}
   </details>` : viewGym(a)}
   <div class="card">
     ${discardAsk
@@ -852,37 +931,94 @@ function viewSession() {
   </div>`;
 }
 // ---------- Tancar la sessió: tot és opcional i amb un sol toc; les respostes surten a Gràfiques ----------
+const PC = { bloc: 'var(--accent-soft)', autos: '#a46ad6', gym: '#f2c14e', correr: '#5aa9ff', casa: '#3fd1a4' };
 const FEEL = ['Fatal', 'Fluix', 'Normal', 'Bé', 'Genial'], SLEEP = ['Gens', 'Poc', 'Regular', 'Bé', 'Molt bé'];
 const FOCUS = { forca: 'Força', resistencia: 'Resistència', tecnica: 'Tècnica', projecte: 'Projecte', volum: 'Volum', suau: 'Suau' };
 const PAIN_Z = { dits: 'Dits', colzes: 'Colzes', espatlles: 'Espatlles', canells: 'Canells', esquena: 'Esquena', genolls: 'Genolls' }, PAIN_L = { 3: 'una mica', 6: 'força' };
-function finOpen() { const a = S.active; a.fin = true; a.endAt = a.past ? 0 : a.watch ? a.endAt : Date.now(); discardAsk = false; save(); render(); scrollTo(0, 0); }
-function finDur(m) { const a = S.active; if (m > 0 && m <= 1440) { a.endAt = a.start + Math.round(m) * 60000; save(); } render(); }
-function finBack() { const a = S.active; delete a.fin; if (!a.watch) delete a.endAt; save(); render(); scrollTo(0, 0); }
+function finOpen() { const a = S.active; a.fin = true; a.endAt = a.past ? 0 : a.watch ? a.endAt : Date.now(); delete a.parts; finParts(a); discardAsk = false; save(); render(); scrollTo(0, 0); }
+// Activitats de la sessió que s'està acabant o corregint
+function finParts(a) {
+  if (!a.parts) {
+    const sp = a.past || a.watch ? null : sessSplit(a, a.endAt), ms = a.past || a.watch ? {} : sessMs(a, a.endAt);
+    a.parts = partsOf({ ...a, type: Object.keys(ms).sort((x, y) => ms[y] - ms[x])[0] || a.type, split: sp, duration: a.past ? Math.max(1, +a.dur || 60) : Math.max(1, Math.round((a.endAt - a.start) / 60000)) });
+  }
+  a.parts.forEach(p => { if (p.auto && PT[p.k] === 'escalada') p.k = (a.climbs || []).length && a.climbs.every(c => c.style === 'autos') ? 'autos' : 'bloc'; });
+  a.pick = a.pick || { color: 'Verd', level: 'fàcil', result: 'flash', style: a.parts.some(p => p.k === 'bloc') || !a.parts.some(p => p.k === 'autos') ? 'bloc' : 'autos' };
+  return a.parts;
+}
+// En treure una activitat (o canviar-la de tipus) se'n van les seves vies o exercicis; si la tornes a posar, tornen
+function partTake(a, p) {
+  if (a.parts.some(x => x.k === p.k)) return;
+  const move = (k, f) => { const l = (a[k] || []).filter(f); a[k] = (a[k] || []).filter(x => !f(x)); return l; };
+  if (PT[p.k] === 'escalada') { const cl = a.parts.some(x => PT[x.k] === 'escalada'); p.cl = move('climbs', c => !cl || (c.style === 'autos') === (p.k === 'autos')); }
+  else p.ex = move('exercises', p.k === 'correr' ? isRun : e => !isRun(e));
+}
+function partGive(a, p) {
+  if (p.cl) { a.climbs.push(...p.cl); delete p.cl; }
+  if (p.ex) { a.exercises = [...(a.exercises || []), ...p.ex]; delete p.ex; }
+  if (p.k === 'correr' && !(a.exercises || []).some(isRun)) a.exercises = [...(a.exercises || []), { name: 'Correr', load: 0 }];
+}
+function partDel(i) { const a = S.active, p = a.parts.splice(i, 1)[0]; partTake(a, p); (a.gone = a.gone || []).push(p); if (p.fitId) a.fits = [...new Set([...(a.fits || []), p.fitId])]; save(); render(); }
+function partAdd(k) {
+  const a = S.active, g = a.gone || [], i = g.findIndex(p => p.k === k), p = i < 0 ? { k, min: k === 'correr' ? 30 : 60 } : g.splice(i, 1)[0];
+  a.parts.forEach(x => delete x.auto);
+  a.parts.push(p); partGive(a, p); a.pick.style = PT[k] === 'escalada' ? k : a.pick.style; save(); render();
+}
+function partKind(i, k) {
+  const a = S.active, p = a.parts[i], was = p.k; if (!KN[k] || k === was) return;
+  a.parts.splice(i, 1); partTake(a, p); p.k = k; delete p.auto; if (p.cl && PT[k] === 'escalada') p.cl.forEach(c => { c.style = k; });
+  const keep = PT[k] === 'escalada' ? 'ex' : 'cl', x = p[keep]; delete p[keep]; partGive(a, p); if (x) p[keep] = x;   // el que no toca queda guardat fins que es desa
+  a.parts.splice(i, 0, p); if (PT[k] === 'escalada') a.pick.style = k; save(); render();
+}
+function partMin(i, m) { if (m > 0 && m <= 1440) { S.active.parts[i].min = Math.round(m); save(); } render(); }
+// Exercicis de gym: els de la sessió, els del pla d'aquell dia i els que hi afegeixis
+function finExNames(a) { const r = gymRoutine(a), l = a.exN || (a.exN = []); [...(a.exercises || []).map(e => e.name), ...(r ? r.items.map(x => x.name) : [])].forEach(n => { if (n !== 'Correr' && !l.includes(n)) l.push(n); }); return l; }
+function finEx(n) {
+  const a = S.active, off = a.exOff || (a.exOff = {}), i = (a.exercises = a.exercises || []).findIndex(e => e.name === n);
+  if (i < 0) a.exercises.push(off[n] || { name: n, load: +(a.gymLoad || {})[n] || 0 }); else off[n] = a.exercises.splice(i, 1)[0];
+  (a.gymDone = a.gymDone || {})[n] = i < 0; save(); render();
+}
+function finExAdd(n) { if (!n) return; if (S.active.exercises.some(e => e.name === n)) return render(); finExNames(S.active); finEx(n); }
+function finKg(n, v) { const a = S.active, e = (a.exercises || []).find(x => x.name === n), kg = Math.max(0, parseFloat(String(v).replace(',', '.')) || 0); if (e) e.load = kg; else ((a.exOff = a.exOff || {})[n] = a.exOff[n] || { name: n }).load = kg; (a.gymLoad = a.gymLoad || {})[n] = kg; save(); }
+function finSleep(v) { const a = S.active; if (!a.edit) return setRec('sleep', v); a.sleep = v; save(); render(); }
+function finBack() { const a = S.active; delete a.fin; if (!a.watch) { delete a.endAt; delete a.parts; delete a.gone; } save(); render(); scrollTo(0, 0); }
 function finSet(k, v) { const a = S.active; a[k] = a[k] === v ? undefined : v; save(); render(); }
 function finTog(k, v) { const a = S.active, l = a[k] || (a[k] = []), i = l.indexOf(v); if (i < 0) l.push(v); else l.splice(i, 1); save(); render(); }
 function finPain(z) { const p = S.active.pain || (S.active.pain = {}); p[z] = p[z] === 3 ? 6 : p[z] ? 0 : 3; if (!p[z]) delete p[z]; save(); render(); }
 function viewFinish(a) {
   const five = (names, val, on) => `<div class="fin5">${names.map((n, i) => `<button class="${val === i + 1 ? 'on' : ''}" aria-pressed="${val === i + 1}" onclick="${on(i + 1)}"><b>${i + 1}</b><small>${n}</small></button>`).join('')}</div>`;
   const chip = (on, click, t) => `<button class="chip${on ? ' on' : ''}" aria-pressed="${!!on}" onclick="${click}">${t}</button>`;
-  const slp = (recs().find(r => r.date === today()) || {}).sleep;
-  const sp = a.past || a.watch ? null : sessSplit(a, a.endAt);
-  return `${a.garmin ? `<div class="card fin wgd"><h2>Del rellotge${a.type === 'escalada' ? ` · ${isRope(a) ? 'Autos / corda' : 'Bloc'}` : ''}</h2>${wgStats(a.garmin, Math.round((a.endAt - a.start) / 60000))}
-    <label for="findur">Durada (min)</label><input id="findur" type="number" min="1" max="1440" inputmode="numeric" value="${Math.round((a.endAt - a.start) / 60000)}" onchange="finDur(+this.value)"></div>` : ''}<div class="card fin"><h2>Com ha anat?</h2>${sp ? `<p class="muted" style="margin:0 0 10px">${splitTxt(sp)}</p>` : ''}
+  const ps = finParts(a), isT = a.date === today(), slp = a.sleep || (isT ? (recs().find(r => r.date === today()) || {}).sleep : 0), climb = ps.some(p => PT[p.k] === 'escalada'), gym = ps.some(p => p.k === 'gym'), w = ps.filter(p => p.garmin);
+  const act = `<div class="card fin"><h2>Què has fet?</h2>${a.past || !isT ? `<p class="muted pday">${dayLong(a.date)}${a.rev && (S.rev || []).length > 1 ? ` <span class="tag">${S.rev.length - 1} més per completar</span>` : ''}</p>` : a.rev && (S.rev || []).length > 1 ? `<p class="muted pday"><span class="tag">${S.rev.length - 1} més per completar</span></p>` : ''}
+    <ul class="parts">${ps.map((p, i) => `<li style="--pc:${PC[p.k]}"><select aria-label="Activitat" onchange="partKind(${i},this.value)">${Object.keys(KN).filter(k => k !== 'casa' || p.k === 'casa').map(k => `<option value="${k}" ${k === p.k ? 'selected' : ''}>${KN[k]}</option>`).join('')}</select>
+      <span class="pmin"><input type="number" min="1" max="1440" inputmode="numeric" aria-label="Minuts de ${KN[p.k]}" value="${p.min}" onchange="partMin(${i},+this.value)"><small>min</small></span>
+      ${ps.length > 1 ? `<button class="small" aria-label="Treure ${KN[p.k]}" onclick="partDel(${i})">${ic('x')}</button>` : ''}</li>`).join('')}</ul>
+    <div class="chips padd">${['bloc', 'autos', 'gym', 'correr'].filter(k => !ps.some(p => p.k === k)).map(k => `<button class="chip" onclick="partAdd('${k}')">+ ${KN[k]}</button>`).join('')}</div></div>`;
+  const wat = w.length ? `<details class="card vdet wgd"${ps.length === 1 ? ' open' : ''}><summary><h2>Del rellotge</h2>${ic('right')}</summary>${w.map(p => `${ps.length > 1 ? `<label>${KN[p.k]}</label>` : ''}${wgStats(p.garmin, p.min)}`).join('')}</details>` : '';
+  const vies = climb || a.climbs.length ? `<details class="card vdet"><summary><h2>Vies <small class="muted">${a.climbs.length || ''}</small></h2>${ic('right')}</summary>
+    ${viesForm(a, a.pick)}</details>` : '';
+  const exs = gym || (a.exercises || []).some(e => !isRun(e) && !SES_EX.includes(e.name)) ? finExNames(a).filter(n => !SES_EX.includes(n)) : [], done = n => (a.exercises || []).find(e => e.name === n);
+  const gymC = gym || exs.length ? `<details class="card vdet"><summary><h2>Exercicis <small class="muted">${exs.filter(done).length || ''}</small></h2>${ic('right')}</summary>
+    <ul class="list">${exs.map(n => { const e = done(n), v = e || (a.exOff || {})[n] || {}; return `<li class="gymrow"><button class="check ${e ? 'on' : ''}" aria-label="Fet: ${esc(n)}" aria-pressed="${!!e}" data-n="${esc(n)}" onclick="finEx(this.dataset.n)">${e ? ic('check') : ''}</button>
+      <span style="flex:1"><b>${exLabel(n)}</b>${v.sets ? `<small class="muted exttot">${v.sets}×${v.reps}</small>` : ''}</span>${EX_PRESETS[n] ? '' : `<input type="number" min="0" step="any" inputmode="decimal" placeholder="kg" style="width:72px" value="${v.load || ''}" aria-label="Kg: ${esc(n)}" data-n="${esc(n)}" onchange="finKg(this.dataset.n,this.value)">`}</li>`; }).join('')}</ul>
+    <select class="exadd" aria-label="Afegir un exercici" onchange="finExAdd(this.value)"><option value="">+ Afegir un exercici</option>${Object.entries(PLAN_CATALOG).filter(([g]) => g !== 'Escalada' && g !== 'A casa').map(([g, l]) => `<optgroup label="${esc(g)}">${l.filter(n => n !== 'Correr' && !done(n)).map(n => `<option>${esc(n)}</option>`).join('')}</optgroup>`).join('')}</select></details>` : '';
+  const btn = a.edit ? `<button onclick="finLater()">${a.rev ? 'Més tard' : 'Cancel·lar'}</button>` : a.past || (a.watch && ps[0].k === 'correr') || (a.watch && ps[0].k === 'gym') ? `<button onclick="cancelSession()">${a.past ? 'Cancel·lar' : 'Descartar'}</button>` : '<button onclick="finBack()">Tornar</button>';
+  return `${act}${wat}<div class="card fin"><h2>Com ha anat?</h2>
     ${five(FEEL, a.feel, v => `finSet('feel',${v})`)}
     <label>Esforç</label>${scale('rpe', a.rpe)}
     <label>Fatiga</label>${scale('fatigue', a.fatigue)}
   </div>
-  <div class="card fin"><h2>Què has treballat?</h2>
-    <div class="chips">${Object.entries(FOCUS).map(([k, n]) => chip((a.focus || []).includes(k), `finTog('focus','${k}')`, n)).join('')}</div>
+  <div class="card fin"><h2>Què has treballat?</h2>${sessMusc({ type: climb ? 'escalada' : '', climbs: a.climbs, exercises: a.exercises })}
+    <div class="chips" style="margin-top:12px">${Object.entries(FOCUS).map(([k, n]) => chip((a.focus || []).includes(k), `finTog('focus','${k}')`, n)).join('')}</div>
     <label>Músculs més cansats</label>
     <div class="chips">${MUSC.filter(m => m[0] !== 'antag').map(([k, n]) => chip((a.tired || []).includes(k), `finTog('tired','${k}')`, n)).join('')}</div>
   </div>
   <div class="card fin"><h2>Com està el cos?</h2>
     <label>Dolor</label>
-    <div class="chips">${Object.entries(PAIN_Z).map(([k, n]) => { const v = (a.pain || {})[k]; return `<button class="chip${v ? v > 3 ? ' on hurt' : ' on some' : ''}" aria-pressed="${!!v}" onclick="finPain('${k}')">${n}${v ? ` · ${PAIN_L[v]}` : ''}</button>`; }).join('')}</div>
-    ${a.past ? '' : `<label>Com has dormit?</label>${five(SLEEP, slp, v => `setRec('sleep',${v})`)}`}
-    <p class="row" style="margin-top:16px">${a.watch && a.type !== 'escalada' ? '<button onclick="cancelSession()">Descartar</button>' : '<button onclick="finBack()">Tornar</button>'}<button class="primary" onclick="finishSession()">Desar sessió</button></p>
-  </div>`;
+    <div class="chips">${Object.entries(PAIN_Z).map(([k, n]) => { const v = (a.pain || {})[k]; return `<button class="chip${v ? v > 3 ? ' on hurt' : ' on some' : ''}" aria-pressed="${!!v}" onclick="finPain('${k}')">${n}${v ? ` · ${PAIN_L[v] || v}` : ''}</button>`; }).join('')}</div>
+    ${isT ? `<label>Com has dormit?</label>${five(SLEEP, slp, v => `finSleep(${v})`)}` : ''}
+  </div>${vies}${gymC}${a.edit || a.past || a.watch ? viewSesEx(a) : ''}
+  <p class="row finb">${btn}<button class="primary" onclick="finishSession()">Desar sessió</button></p>`;
 }
 // Escala de 10 punts seleccionables (esforç / fatiga)
 // Barra lliscant de nombres enters (1-10) amb el valor a la dreta i les marques a sota
@@ -1009,10 +1145,23 @@ function viewGym(a) {
     <p class="muted">${Object.values(done).filter(Boolean).length}/${r.items.length} fets</p>
   </div>`;
 }
+// Megos Hang i estiraments dins d'una sessió al pati: queden a la sessió (a.extra), no a l'historial de casa
+const SES_EX = ['Megos Hang', 'Estiraments globals', 'Estiraments post-escalada'];
+function sesExMark(n, on) { const a = S.active; a.extra = (a.extra || []).filter(x => x !== n); a.exercises = (a.exercises || []).filter(e => e.name !== n); if (on) { a.extra.push(n); a.exercises.push({ name: n, load: 0 }); } save(); }
+function sesExTap(n) {
+  const a = S.active, on = (a.extra || []).includes(n);
+  if (on || a.past || a.fin) { sesExMark(n, !on); render(); return; }   // ja fet: un toc el desmarca; en una sessió acabada, només es marca
+  if (packOf(n)) startMultipack(packOf(n), false, 'session'); else startExTimer(0, n);
+}
+function viewSesEx(a) {
+  return `<div class="card sesx"><div class="tiles three">${SES_EX.map(n => { const on = (a.extra || []).includes(n), g = packOf(n), sv = !on && !a.past && !a.fin && g && mpSaved(g);
+    return `<button class="${on ? 'on' : ''}" aria-pressed="${on}" aria-label="${esc(n)}${on ? ', fet' : ''}" onclick="sesExTap('${n}')"><img src="exercicis/${EXIMG[n]}" alt=""><span>${esc(n.replace('Estiraments ', 'Estir. '))}</span><small>${sv ? 'A mitges' : `${homeMin(n)} min`}</small>${on ? ic('check') : ''}</button>`; }).join('')}</div></div>`;
+}
 function syncGym() {
-  const a = S.active, r = gymRoutine(); if (!r) return;
-  a.exercises = r.items.map(it => ({ name: it.name, load: +(a.gymLoad || {})[it.name] || 0 }))
-    .filter(e => (a.gymDone || {})[e.name]);
+  // Els del pla marcats, els afegits a mà o pel rellotge i, al final, el Megos Hang i els estiraments
+  const a = S.active, r = gymRoutine(), x = (a.extra || []).map(name => ({ name, load: 0 })); if (!r && !a.extra) return;
+  a.exercises = (r ? r.items.map(it => ({ name: it.name, load: +(a.gymLoad || {})[it.name] || 0 })).filter(e => (a.gymDone || {})[e.name]) : [])
+    .concat((a.exercises || []).filter(e => !SES_EX.includes(e.name) && !(r && r.items.some(it => it.name === e.name))), x);
   save();
 }
 function toggleGym(n) {
@@ -1026,7 +1175,51 @@ function setGymLoad(n, v) {
   syncGym();
 }
 const splitTxt = s => Object.keys(TYPES).filter(t => s[t]).map(t => `${TYPES[t]} ${s[t]} min`).join(' · ');
+// Corregir o completar una sessió ja desada (rellotge o no): es treballa sobre una còpia i només en desar canvia l'original
+const clone = x => x == null ? x : JSON.parse(JSON.stringify(x));
+function openEdit(s, rev) {
+  const id = s.id ?? (s.id = Date.now());
+  if (S.active && S.active.edit) { if (S.active.edit !== id) toast('Primer desa o tanca aquesta'); return go('session'); }
+  if (S.active) S.hold = S.active;   // la sessió en curs espera i després continua
+  const c = clone(s), a = { edit: id, id, date: s.date, past: true, fin: true, start: Date.now(), type: s.type, warmup: s.warmup, parts: partsOf(c), fits: fitIds(s), climbs: c.climbs || [], exercises: c.exercises || [] };
+  ['rpe', 'ar', 'fatigue', 'feel', 'focus', 'tired', 'pain'].forEach(k => { if (c[k] !== undefined) a[k] = c[k]; });
+  a.extra = a.exercises.map(e => e.name).filter(n => SES_EX.includes(n));
+  if (rev) a.rev = true;
+  delSessAsk = -1; S.active = a; finParts(a); save(); lastTab = null; go('session'); scrollTo(0, 0);
+}
+const editSession = i => openEdit(S.sessions[i]);
+// Sessions del rellotge que esperen que diguis què has fet: s'ofereixen d'una en una
+function reviewNext() {
+  while (!S.active && (S.rev || []).length) { const s = S.sessions.find(x => x.id === S.rev[0] && x.pend); if (s) { openEdit(s, true); return true; } S.rev.shift(); }
+  return false;
+}
+function editEnd(a) {
+  S.active = S.hold || null; delete S.hold; if (S.active) S.active.last = Date.now(); save();
+  if (a.rev) { if (!S.active && reviewNext()) return; return go(S.active ? 'session' : 'home'); }
+  calOpen = a.date; tab = 'session'; const d = a.date; go('history'); if (calOpen !== d) { calOpen = d; render(); } scrollTo(0, 0);
+}
+function finLater() { const a = S.active; if (a.rev) S.rev = []; editEnd(a); }
+function finEdit(a) {
+  let o = S.sessions.find(x => x.id === a.edit); if (!o) { o = { id: a.id, date: a.date, warmup: a.warmup || null }; S.sessions.push(o); }
+  const late = partsOf({ ...o, duration: o.duration || 0 }).filter(p => p.fitId && !a.fits.includes(p.fitId));   // arribades mentre es corregia
+  o.climbs = a.climbs; o.exercises = a.exercises; o.rpe = a.rpe || 5; o.fatigue = a.fatigue || 5;
+  ['feel', 'focus', 'tired', 'pain'].forEach(k => { const v = a[k]; if (v && (typeof v !== 'object' || Object.keys(v).length)) o[k] = v; else delete o[k]; });
+  putParts(o, [...a.parts, ...late]);
+  const gone = a.fits.filter(f => !a.parts.some(p => p.fitId === f)); if (gone.length) o.fits = gone; else delete o.fits;
+  delete o.pend; delete o.ar; S.sessions.sort(bySess);
+  if (a.sleep) { const r = recs().find(x => x.date === today()); if (!r || r.sleep !== a.sleep) setRec('sleep', a.sleep); }
+  S.rev = (S.rev || []).filter(x => x !== a.edit);
+  editEnd(a); toast(`Sessió desada · ${partsTxt(o.parts)}`);
+}
+const bySess = (x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : y.id - x.id);
+const pendTag = s => s.pend ? '<span class="tag warn">per completar</span>' : '';
+function pendCard() {
+  const l = S.sessions.filter(s => s.pend && ago(s.date) < 15); if (!l.length) return '';
+  return `<div class="card"><h2>Per completar</h2><ul class="list recent">${l.map(s => `<li><button class="rs" onclick="editSession(${S.sessions.indexOf(s)})"><span class="rsd"><b>${+s.date.slice(8)}</b><small>${MONTHS[+s.date.slice(5, 7) - 1].slice(0, 3)}</small></span><span class="rsm"><b>${partsName(partsOf(s))}</b><small>${s.duration} min</small></span>${ic('right')}</button></li>`).join('')}</ul></div>`;
+}
 function finishSession(endAt, auto) {
+  if (S.active.edit) return finEdit(S.active);
+  if (S.active.fin) finParts(S.active);
   const a = S.active, end = a.endAt || (typeof endAt === 'number' ? endAt : Date.now()), split = a.past || a.watch ? null : sessSplit(a, end);
   const ms = a.past || a.watch ? {} : sessMs(a, end), type = Object.keys(ms).sort((x, y) => ms[y] - ms[x])[0] || a.type;   // el tipus principal és el que ha durat més
   S.sessions.unshift({
@@ -1039,9 +1232,10 @@ function finishSession(endAt, auto) {
   if (a.garmin) S.sessions[0].garmin = a.garmin;
   if (a.fitId) S.sessions[0].fitId = a.fitId;
   const s0 = S.sessions[0];
+  if (a.parts) { putParts(s0, a.parts); if ((a.fits || []).length) s0.fits = a.fits.filter(f => !a.parts.some(p => p.fitId === f)); }
   if (a.past || a.watch) S.sessions.sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : y.id - x.id));
-  S.active = null; restEnd = 0; discardAsk = false; if (itvFrom && itvFrom.tab === 'session') itvFrom = null; save(); go('home');
-  toast(`${auto ? 'Sessió tancada per inactivitat (−1 h) · ' : 'Sessió desada · '}${s0.split ? splitTxt(s0.split) : `${s0.duration} min`}${(s0.climbs || []).length ? ` · ${s0.climbs.length} ${s0.climbs.length === 1 ? "via" : "vies"}` : ''}`);
+  S.active = null; restEnd = 0; discardAsk = false; if (itvFrom && itvFrom.tab === 'session') itvFrom = null; save(); if (auto || !reviewNext()) go('home');
+  toast(`${auto ? 'Sessió tancada per inactivitat (−1 h) · ' : 'Sessió desada · '}${s0.parts && s0.parts.length > 1 ? partsTxt(s0.parts) : s0.split ? splitTxt(s0.split) : `${s0.duration} min`}${(s0.climbs || []).length ? ` · ${s0.climbs.length} ${s0.climbs.length === 1 ? "via" : "vies"}` : ''}`);
 }
 // Les confirmacions es fan dins la pàgina (confirm() no funciona a tots els navegadors)
 let discardAsk = false;
@@ -1063,30 +1257,16 @@ setInterval(idleCheck, 30000); document.addEventListener('visibilitychange', () 
 
 // ---------- Historial ----------
 // Detall d'una sessió: es mostra en tocar el dia al calendari
-let sessEdit = null;   // { i, duration, rpe, type }
-function editSession(i) { const s = S.sessions[i]; sessEdit = { i, duration: s.duration || 60, rpe: s.rpe || 5, type: s.type }; delSessAsk = -1; render(); }
-function saveSessEdit() {
-  const e = sessEdit, s = S.sessions[e.i]; if (s) { const d = Math.max(1, Math.min(1440, Math.round(+$('sedur').value) || s.duration));
-    if (s.split && e.type !== s.type) delete s.split;   // tota la sessió passa a ser del tipus triat
-    else if (s.split && d !== s.duration) { const k = Object.keys(s.split), o = k.find(x => x !== s.type), v = Math.min(d - 1, Math.round(s.split[o] * d / s.duration)); if (v < 1) delete s.split; else s.split = { [s.type]: d - v, [o]: v }; }
-    s.duration = d; s.rpe = e.rpe; s.type = e.type; save(); }
-  sessEdit = null; render(); toast('Sessió corregida');
-}
-const viewSessEdit = e => `<div class="sess"><div class="seg">${Object.entries(TYPES).map(([t, n]) => `<button class="${e.type === t ? 'on' : ''}" onclick="sessEdit.duration=+$('sedur').value;sessEdit.type='${t}';render()">${n}</button>`).join('')}</div>
-    <label>Durada (min)</label><input id="sedur" type="number" min="1" max="1440" inputmode="numeric" value="${e.duration}">
-    <label>Esforç</label>${slider('serpe', e.rpe, 'sessEdit.rpe=+this.value')}
-    <div class="row" style="margin-top:14px"><button onclick="sessEdit=null;render()">Cancel·lar</button><button class="primary" onclick="saveSessEdit()">Desar</button></div></div>`;
 function sessDetail(s) {
   const i = S.sessions.indexOf(s);
-  if (sessEdit && sessEdit.i === i) return viewSessEdit(sessEdit);
   return `<div class="sess">
-    <div class="row" style="justify-content:space-between"><b>${s.split ? Object.keys(TYPES).filter(t => s.split[t]).map(t => typeName({ ...s, type: t })).join(' + ') : typeName(s) || s.type}</b>
+    <div class="row" style="justify-content:space-between"><b>${s.parts ? partsName(s.parts) : s.split ? Object.keys(TYPES).filter(t => s.split[t]).map(t => typeName({ ...s, type: t })).join(' + ') : typeName(s) || s.type}</b>
       ${delSessAsk === i
         ? `<span class="row" style="flex:none"><button class="small" onclick="askDelSession(-1)">Cancel·lar</button><button class="small sure" style="background:var(--bad);color:#fff" onclick="delSession(${i})">Esborrar</button></span>`
-        : `<span class="row" style="flex:none"><button class="small" onclick="editSession(${i})">Corregir</button><button class="small danger" onclick="askDelSession(${i})">Esborrar</button></span>`}</div>
-    <p style="margin:6px 0"><span class="tag">${s.split ? splitTxt(s.split) : `${s.duration} min`}</span> <span class="tag">esforç ${s.rpe}</span> <span class="tag">fatiga ${s.fatigue}</span>${Array.isArray(s.warmup) ? ` <span class="tag ok">escalfament${ic('check')}</span>` : ''}${Object.entries(s.pain || {}).filter(([, v]) => v > 0).map(([k, v]) => ` <span class="tag ${v >= 5 ? 'bad' : 'warn'}">dolor ${(PAIN_Z[k] || k).toLowerCase()}${PAIN_L[v] ? ' · ' + PAIN_L[v] : ' ' + v}</span>`).join('')}</p>
+        : `<span class="row" style="flex:none"><button class="small" onclick="editSession(${i})">${s.pend ? 'Completar' : 'Corregir'}</button><button class="small danger" onclick="askDelSession(${i})">Esborrar</button></span>`}</div>
+    <p style="margin:6px 0">${s.parts && s.parts.length > 1 ? s.parts.map(p => `<span class="tag">${KN[p.k]} ${p.min} min</span>`).join(' ') : `<span class="tag">${s.split ? splitTxt(s.split) : `${s.duration} min`}</span>`} <span class="tag">esforç ${s.rpe}</span> <span class="tag">fatiga ${s.fatigue}</span>${Array.isArray(s.warmup) ? ` <span class="tag ok">escalfament${ic('check')}</span>` : ''}${Object.entries(s.pain || {}).filter(([, v]) => v > 0).map(([k, v]) => ` <span class="tag ${v >= 5 ? 'bad' : 'warn'}">dolor ${(PAIN_Z[k] || k).toLowerCase()}${PAIN_L[v] ? ' · ' + PAIN_L[v] : ' ' + v}</span>`).join('')}</p>
     ${s.feel || s.focus || s.tired ? `<p style="margin:6px 0">${[s.feel ? FEEL[s.feel - 1] : '', ...(s.focus || []).map(k => FOCUS[k]), ...(s.tired || []).map(k => (MUSC.find(m => m[0] === k) || [])[1] + ' cansats')].filter(Boolean).map(t => `<span class="tag">${t}</span>`).join(' ')}</p>` : ''}
-    ${s.garmin ? garminRow(s, i) : ''}
+    ${s.garmin || (s.parts || []).some(p => p.garmin) ? garminRow(s, i) : ''}
     ${(s.climbs || []).length ? `<p>${s.climbs.map(c => `<span class="tag ${c.result !== 'projecte' ? 'ok' : ''}">${dot(c.grade)}${c.grade}</span>`).join(' ')}</p>` : ''}
     ${(s.exercises || []).length ? `<p class="muted">${s.exercises.map(e => `${esc(e.name)}${e.sets ? ` ${e.sets}×${e.reps}` : ''}${e.load ? ` +${e.load}kg` : ''}`).join(' · ')}</p>` : ''}
     ${s.notes ? `<p class="muted">“${esc(s.notes)}”</p>` : ''}
@@ -1125,11 +1305,11 @@ function viewRecent() {
   if (!ss.length) return '';
   const show = recentAll ? ss.slice(0, 40) : ss.slice(0, 5);
   const row = s => {
-    const d = new Date(s.date + 'T00:00:00'), parts = (s.exercises || []).map(e => muscOf(e.name)).filter(Boolean);
+    const d = new Date(s.date + 'T00:00:00'), parts = (s.exercises || []).filter(e => s.home || !isStretch(e.name)).map(e => muscOf(e.name)).filter(Boolean);
     if (s.type === 'escalada' || (s.climbs || []).length) parts.unshift(MUSC_CLIMB);
     const m = parts.length ? spread(parts, 1) : {}, top = MUSC.filter(([k]) => m[k]).sort((x, y) => m[y[0]] - m[x[0]]).slice(0, 3);
     return `<li><button class="rs" onclick="calPick('${s.date}')"><span class="rsd"><b>${d.getDate()}</b><small>${MONTHS[d.getMonth()].slice(0, 3)}</small></span>
-      <span class="rsm"><b>${s.home ? esc(s.home.replace(' a casa', '').replace(' a la barra de casa', '')) : s.split ? (isRope(s) ? 'Autos / corda + Gym' : 'Escalada + Gym') : typeName(s) || 'Sessió'}</b><small>${s.duration ? s.duration + ' min' : ''}${top.length ? ' · ' + top.map(x => x[1]).join(', ') : ''}</small></span>
+      <span class="rsm"><b>${s.home ? esc(s.home.replace(' a casa', '').replace(' a la barra de casa', '')) : s.parts ? partsName(s.parts) : s.split ? (isRope(s) ? 'Autos / corda + Gym' : 'Escalada + Gym') : typeName(s) || 'Sessió'}</b><small>${s.duration ? s.duration + ' min' : ''}${top.length ? ' · ' + top.map(x => x[1]).join(', ') : ''}${s.pend ? ' · per completar' : ''}</small></span>
       ${s.rpe ? `<span class="rse" style="--e:${s.rpe / 10}"><b>${s.rpe}</b><small>esforç</small></span>` : ''}${ic('right')}</button></li>`;
   };
   return `<div class="card"><h2>Últims entrenos</h2><ul class="list recent">${show.map(row).join('')}</ul>
@@ -1152,23 +1332,76 @@ function chBuckets() {
     lab: i => { const d = new Date(now.getFullYear(), now.getMonth() - 11 + i, 1); return `${MONTHS[d.getMonth()]} ${d.getFullYear()}`; } };
 }
 const chCard = (title, body, read = '', head = '') => `<div class="card chc"><div class="cardhead"><h2>${title}</h2>${head}</div>${read ? `<p class="chr" aria-live="polite">${read}</p>` : ''}${body}</div>`;
+// Punt invisible sobre una gràfica .scr (posició de 0 a 1): surt amb la guia quan el dit hi és a prop
+const chDot = (x, y, t) => `<i data-t="${t}" style="left:${(x * 100).toFixed(2)}%;--y:${(y * 100).toFixed(1)}%"></i>`;
 const chAxis = B => `<div class="wkl"><span>${chR === 366 ? B.lab(0).slice(0, 3) : chDay(dayBack(B.R - 1))}</span><span>ara</span></div>`;
 const chLeg = l => `<div class="elg">${l.map(([c, t, cls]) => `<span><i class="${cls || ''}" style="background:${c}"></i>${t}</span>`).join('')}</div>`;
+const chKinds = l => Object.keys(KN).filter(k => l.some(a => a.k === k));   // com chTypes, amb el bloc i els autos per separat
 const chTypes = l => Object.keys(TYPES).filter(t => l.some(a => a.type === t));
-// Un toc (o passar-hi per sobre) mostra el valor
-function chPick(e) {
-  const m = e.target.closest && e.target.closest('[data-t]'); if (!m) return;
-  const c = m.closest('.chc'), r = c && c.querySelector('.chr'); if (!r) return;
-  c.querySelectorAll('[data-t].sel').forEach(x => x.classList.remove('sel'));
-  m.classList.add('sel'); r.textContent = m.dataset.t;
+// Llegir una gràfica: el dit (o el ratolí) la recorre i el valor del punt més proper surt a dalt de la targeta, en viu.
+// Un sol gestor per a totes: qualsevol fila de [data-t] ordenada d'esquerra a dreta. Un gest vertical desplaça la pàgina i no tria res.
+const CH_TRACK = '.chbars, svg.chs:not(.tap), .chmini, .chheat, .scr, .wnit';
+let chS = null, chRaf = 0;   // gest en curs: { tr, pts, x0, y0, x, y, on, id, touch, hold }
+const chBox = m => m.closest('.scrw') || m.closest('.chc');
+function chShow(m) {
+  const w = m.closest('.wsl');
+  if (w) { const d = w.firstElementChild; d.children[0].innerHTML = m.dataset.h ? fmtH(+m.dataset.h) : '—'; d.children[1].textContent = m.dataset.t; w.querySelectorAll('.sel').forEach(x => x.classList.remove('sel')); m.classList.add('sel'); return; }
+  const c = chBox(m), r = c && c.querySelector('.chr'); if (!r) return;
+  if (!r.style.minHeight) r.style.minHeight = r.getBoundingClientRect().height + 'px';   // la targeta no canvia d'alçada en llegir-la
+  c.querySelectorAll('[data-t].sel').forEach(x => { if (x !== m) x.classList.remove('sel'); });
+  m.classList.add('sel');
+  if (c.classList.contains('ef2')) { const k = [...m.parentNode.children].indexOf(m); c.querySelectorAll('.chbars').forEach(b => b.children[k] && b.children[k].classList.add('sel')); }   // mateixos dies a dalt i a baix
+  const s = m.dataset.t; if (r.textContent !== s) { r.textContent = s; r.classList.toggle('long', s.length > 34); }
 }
-document.addEventListener('click', chPick); document.addEventListener('mouseover', chPick);
+function chPts(tr) {
+  return [...tr.querySelectorAll('[data-t]')].map(m => { const q = (m.ownerSVGElement && m.querySelector('circle:not(.halo)')) || m, b = q.getBoundingClientRect(); return { m, x: b.left + b.width / 2, y: b.top + b.height / 2 }; });
+}
+function chNear(s) {
+  const two = s.tr.classList.contains('chheat'); let best = null, bd = 1e9;
+  s.pts.forEach(p => { const dx = Math.abs(p.x - s.x), dy = Math.abs(p.y - s.y), d = two ? Math.hypot(dx, dy) : dx + Math.min(dy, 500) / 1e3; if (d < bd) { bd = d; best = p; } });   // amb la mateixa x, el més proper en alçada
+  return best && best.m;
+}
+function chTrack(e) { const tr = e.target.closest && e.target.closest(CH_TRACK); return tr && tr.querySelector('[data-t]') ? tr : null; }
+function chFrame() {
+  chRaf = 0; const s = chS; if (!s || !s.on) return;
+  if (!s.tr.isConnected || !s.pts.length || !s.pts[0].m.isConnected) {   // l'app s'ha repintat a mig gest: es torna a agafar la gràfica
+    if (!s.tr.isConnected) { const q = document.elementFromPoint(s.x, s.y), n = q && q.closest(CH_TRACK); if (!n) return; s.tr = n; }
+    s.pts = chPts(s.tr);
+  }
+  const m = chNear(s); if (m && !(m === s.m && m.classList.contains('sel'))) { s.m = m; chShow(m); }
+}
+const chAsk = () => { if (!chRaf) chRaf = requestAnimationFrame(chFrame); };
+const chEnd = () => { if (chS) { clearTimeout(chS.hold); if (chS.on && chRaf) { cancelAnimationFrame(chRaf); chFrame(); } } chS = null; };
+document.addEventListener('pointerdown', e => {
+  if (!e.isPrimary) return; const tr = chTrack(e); chEnd(); if (!tr) return;
+  chS = { tr, pts: chPts(tr), x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, on: false, id: e.pointerId, touch: e.pointerType !== 'mouse' };
+  if (chS.touch) chS.hold = setTimeout(() => { if (chS && !chS.on) { chS.on = true; chAsk(); } }, 220);   // dit quiet: es llegeix sense esperar que es mogui
+  else { chS.on = true; chAsk(); }
+});
+document.addEventListener('pointermove', e => {
+  let s = chS;
+  if (!s || s.hover) {   // ratolí per sobre, sense prémer
+    if (e.pointerType !== 'mouse') return; const tr = chTrack(e); if (!tr) { chS = null; return; }
+    if (!s || s.tr !== tr || s.sy !== e.pageY - e.clientY) s = chS = { tr, pts: chPts(tr), on: true, hover: true, sy: e.pageY - e.clientY };
+  } else if (e.pointerId !== s.id) return;
+  s.x = e.clientX; s.y = e.clientY;
+  if (!s.on) { const dx = Math.abs(s.x - s.x0), dy = Math.abs(s.y - s.y0); if (dx < 5 && dy < 5) return; clearTimeout(s.hold); if (dy >= dx) { chS = null; return; } s.on = true; }
+  chAsk();
+}, { passive: true });
+document.addEventListener('pointerup', chEnd); document.addEventListener('pointercancel', chEnd);
+// Un toc tria el punt més proper; amb el teclat (o a les gràfiques sense ordre), l'element mateix
+document.addEventListener('click', e => {
+  const m = e.target.closest && e.target.closest('[data-t]'), tr = chTrack(e);
+  if (tr && e.detail) { const n = chNear({ tr, pts: chPts(tr), x: e.clientX, y: e.clientY }); if (n) chShow(n); } else if (m) chShow(m);
+});
+document.addEventListener('focusin', e => { if (e.target.matches('.chb[data-t]:focus-visible')) chShow(e.target); });
+document.addEventListener('mouseover', e => { const m = e.target.closest && e.target.closest('[data-t]'); if (m && !m.closest(CH_TRACK)) chShow(m); });
 
 function viewCharts() {
   const B = chBuckets(), all = acts(0, B.R * 2).map(a => ({ ...a, g: ago(a.date) })), A = all.filter(a => a.g < B.R), Q = all.filter(a => a.g >= B.R);
   const seg = `<div class="seg chrange">${[[30, '30 dies'], [91, '3 mesos'], [366, '1 any']].map(([v, n]) => `<button class="${chR === v ? 'on' : ''}" aria-pressed="${chR === v}" onclick="chR=${v};render()">${n}</button>`).join('')}</div>`;
   if (!A.length) return seg + `<div class="card"><div class="empty">${eyeSvg()}Encara no hi ha entrenaments</div></div>` + viewProgress();
-  return chYear() + seg + chEvo(A, Q, B) + chAcum(A, Q, B) + chEffect(B) + chHeat() + chCard('Mapa del cos', bodyMap(A)) + chRadar(A, Q) + chMuscRows(A, B) + chDonut(A) + chWeekday(A, B) + chIntens(A) + chBalance() + chScatter(A) + chHr() + chWatch(B) + chWell(B) + chFeel() + chFocus(B) + chFatigue() + chPain(B) + chSleep() + chHome(B) + chReps() + chTests() + chRecords() + viewProgress();
+  return chYear() + seg + chEvo(A, Q, B) + chAcum(A, Q, B) + chEffect(B) + chHeat() + chCard('Mapa del cos', bodyMap(A)) + chRadar(A, Q) + chMuscRows(A, B) + chDonut(A) + chWeekday(A, B) + chIntens(A) + chBalance() + chScatter(A) + chHr() + chWatch(B) + chWell(B) + chFeel() + chFocus(B) + chFatigue() + chPain(B) + chSleep() + chHang(B) + chStretch(B) + chHome(B) + chReps() + chTests() + chRecords() + viewProgress();
 }
 // 1. Evolució: esforç, temps, entrenos (apilats per activitat) o intensitat
 function chEvo(A, Q, B) {
@@ -1177,19 +1410,19 @@ function chEvo(A, Q, B) {
   const bars = bs.map((l, i) => {
     const t = `${B.lab(i)}: ${l.length ? f(v[i]) : '—'}`;
     const parts = chM === 'rpe' ? (v[i] ? `<i style="height:${v[i] * 10}%;background:var(--accent-soft)"></i>` : '')
-      : Object.keys(TYPES).map(k => { const x = val(l.filter(a => a.type === k)); return x ? `<i style="height:${(x / mx * 100).toFixed(1)}%;background:${ACT_COL[k]}"></i>` : ''; }).join('');
+      : Object.keys(KN).map(k => { const x = val(l.filter(a => a.k === k)); return x ? `<i style="height:${(x / mx * 100).toFixed(1)}%;background:${PC[k]}"></i>` : ''; }).join('');
     return `<button class="chb" data-t="${t}" aria-label="${t}"><span>${parts}</span></button>`;
   }).join('');
   const ms = `<div class="seg chm">${Object.entries(CH_M).map(([k, x]) => `<button class="${chM === k ? 'on' : ''}" aria-pressed="${chM === k}" onclick="chM='${k}';render()">${x[0]}</button>`).join('')}</div>`;
-  return chCard('Evolució', `<div class="chbars" style="--n:${B.n}">${bars}</div>${chAxis(B)}${chM === 'rpe' ? '' : chLeg(chTypes(A).map(k => [ACT_COL[k], TYPES[k]]))}${ms}`,
+  return chCard('Evolució', `<div class="chbars" style="--n:${B.n}">${bars}</div>${chAxis(B)}${chM === 'rpe' ? '' : chLeg(chKinds(A).map(k => [PC[k], KN[k]]))}${ms}`,
     `${CH_M[chM][0]}: ${f(c)}${chM === 'rpe' ? ' / 10' : ''}`, trend(c, q));
 }
 // 2. Esforç acumulat: aquest període contra l'anterior
 function chAcum(A, Q, B) {
   const cum = (l, off) => { const d = Array(B.R).fill(0); l.forEach(a => { const i = B.R - 1 - (a.g - off); if (i >= 0 && i < B.R) d[i] += a.load; }); let s = 0; return d.map(x => s += x); };
   const a = cum(A, 0), q = cum(Q, B.R), mx = Math.max(1, a[B.R - 1], q[B.R - 1]), X = i => 4 + i / (B.R - 1) * 288, Y = v => 104 - v / mx * 92;
-  const line = l => l.map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(' '), k = 12, step = (B.R - 1) / k;
-  const hits = [...Array(k + 1)].map((_, j) => { const i = Math.round(j * step); return `<g class="chp" data-t="${chDay(dayBack(B.R - 1 - i))}: ${Math.round(a[i])}${Q.length ? ` · abans ${Math.round(q[i])}` : ''}"><rect x="${(X(i) - 12).toFixed(1)}" y="0" width="24" height="112"/><line x1="${X(i).toFixed(1)}" x2="${X(i).toFixed(1)}" y1="6" y2="104"/><circle cx="${X(i).toFixed(1)}" cy="${Y(a[i]).toFixed(1)}" r="4"/></g>`; }).join('');
+  const line = l => l.map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(' '), k = Math.min(B.R - 1, 120), step = (B.R - 1) / k;
+  const hits = [...Array(k + 1)].map((_, j) => { const i = Math.round(j * step); return `<g class="chp" data-t="${chDay(dayBack(B.R - 1 - i))}: ${Math.round(a[i])}${Q.length ? ` · abans ${Math.round(q[i])}` : ''}"><line x1="${X(i).toFixed(1)}" x2="${X(i).toFixed(1)}" y1="6" y2="104"/><circle cx="${X(i).toFixed(1)}" cy="${Y(a[i]).toFixed(1)}" r="4"/></g>`; }).join('');
   return chCard('Esforç acumulat', `<svg class="chs" viewBox="0 0 296 112" role="img" aria-label="Esforç acumulat: ${Math.round(a[B.R - 1])}, període anterior ${Math.round(q[B.R - 1])}">
     <line x1="4" x2="292" y1="104" y2="104" class="chx"/><polygon points="4,104 ${line(a)} 292,104" fill="var(--accent-soft)" opacity=".13"/>
     ${Q.length ? `<polyline points="${line(q)}" class="chl" stroke="var(--muted)" stroke-dasharray="3 4"/>` : ''}<polyline points="${line(a)}" class="chl" stroke="var(--accent-soft)"/>${hits}</svg>
@@ -1211,7 +1444,7 @@ function chRadar(A, Q) {
   const a = pct(A), q = pct(Q); if (!a) return '';
   const mx = Math.max(...a, ...(q || [0])), C = [148, 104], R = 74, P = (i, r) => { const t = -Math.PI / 2 + i / MUSC.length * 2 * Math.PI; return [C[0] + Math.cos(t) * r, C[1] + Math.sin(t) * r]; };
   const poly = f => MUSC.map((_, i) => P(i, f(i)).map(x => x.toFixed(1)).join(',')).join(' '), top = a.indexOf(Math.max(...a));
-  return chCard('Equilibri muscular', `<svg class="chs" viewBox="0 0 296 206" role="img" aria-label="${MUSC.map((m, i) => `${m[1]} ${Math.round(a[i])} %`).join(', ')}">
+  return chCard('Equilibri muscular', `<svg class="chs tap" viewBox="0 0 296 206" role="img" aria-label="${MUSC.map((m, i) => `${m[1]} ${Math.round(a[i])} %`).join(', ')}">
     ${[1 / 3, 2 / 3, 1].map(s => `<polygon points="${poly(() => R * s)}" class="chg"/>`).join('')}${MUSC.map((_, i) => { const p = P(i, R); return `<line x1="${C[0]}" y1="${C[1]}" x2="${p[0].toFixed(1)}" y2="${p[1].toFixed(1)}" class="chg"/>`; }).join('')}
     ${q ? `<polygon points="${poly(i => q[i] / mx * R)}" fill="none" stroke="var(--muted)" stroke-width="1.5" stroke-dasharray="3 4"/>` : ''}
     <polygon points="${poly(i => a[i] / mx * R)}" fill="var(--accent-soft)" fill-opacity=".22" stroke="var(--accent-soft)" stroke-width="2" stroke-linejoin="round"/>
@@ -1230,10 +1463,10 @@ function chMuscRows(A, B) {
 }
 // 6. Repartiment del temps per activitat
 function chDonut(A) {
-  const ts = chTypes(A), m = t => A.filter(a => a.type === t).reduce((s, a) => s + a.min, 0), tot = ts.reduce((s, t) => s + m(t), 0) || 1, C = 2 * Math.PI * 42; let o = 0;
-  const arcs = ts.map(t => { const L = m(t) / tot * C, gap = ts.length > 1 ? 2 : 0, s = `<circle cx="60" cy="60" r="42" stroke="${ACT_COL[t]}" stroke-dasharray="${Math.max(.5, L - gap).toFixed(1)} ${C.toFixed(1)}" stroke-dashoffset="${(-o).toFixed(1)}"/>`; o += L; return s; }).join('');
+  const ts = chKinds(A), m = t => A.filter(a => a.k === t).reduce((s, a) => s + a.min, 0), tot = ts.reduce((s, t) => s + m(t), 0) || 1, C = 2 * Math.PI * 42; let o = 0;
+  const arcs = ts.map(t => { const L = m(t) / tot * C, gap = ts.length > 1 ? 2 : 0, s = `<circle cx="60" cy="60" r="42" stroke="${PC[t]}" stroke-dasharray="${Math.max(.5, L - gap).toFixed(1)} ${C.toFixed(1)}" stroke-dashoffset="${(-o).toFixed(1)}"/>`; o += L; return s; }).join('');
   return chCard('Temps per activitat', `<div class="chdon"><svg viewBox="0 0 120 120" aria-hidden="true"><g transform="rotate(-90 60 60)">${arcs}</g><text x="60" y="58">${Math.round(tot / 60 * 10) / 10}</text><text x="60" y="74" class="u">hores</text></svg>
-    <ul>${ts.map(t => `<li><i style="background:${ACT_COL[t]}"></i><span>${TYPES[t]}<small>${chMin(m(t))} · ${A.filter(a => a.type === t).length}×</small></span><b>${Math.round(m(t) / tot * 100)} %</b></li>`).join('')}</ul></div>`);
+    <ul>${ts.map(t => `<li><i style="background:${PC[t]}"></i><span>${KN[t]}<small>${chMin(m(t))} · ${A.filter(a => a.k === t).length}×</small></span><b>${Math.round(m(t) / tot * 100)} %</b></li>`).join('')}</ul></div>`);
 }
 const chCols = (vals, labs, tips, col, top) => { const mx = top || Math.max(1, ...vals); return `<div class="chbars cols" style="--n:${vals.length}">${vals.map((v, i) => `<button class="chb" data-t="${tips[i]}" aria-label="${tips[i]}"><span>${v ? `<i style="height:${Math.max(3, v / mx * 100).toFixed(1)}%;background:${col(i)}"></i>` : ''}</span><small>${labs[i]}</small></button>`).join('')}</div>`; };
 // 7. Quins dies de la setmana entrenes més
@@ -1256,11 +1489,11 @@ function chBalance() {
   const pts = []; for (let g = Math.min(D - 1, first - 21); g >= 0; g -= 1) { const c = sum(g, g + 28) / 4; pts.push([g, c ? sum(g, g + 7) / c : 0]); }
   if (pts.length < 7) return '';
   const G = pts[0][0], X = g => 4 + (1 - g / G) * 288, mx = 2.2, Y = v => 104 - Math.min(mx, v) / mx * 96, st = v => v > 1.5 ? 'sobrecàrrega' : v > 1.3 ? 'alerta' : v < .8 ? 'poca càrrega' : 'òptim', last = pts[pts.length - 1][1];
-  const ev = Math.max(1, Math.round(G / 12)), hs = pts.filter(p => p[0] % ev === 0);
+  const hs = pts;
   return chCard('Balanç de càrrega', `<svg class="chs" viewBox="0 0 296 112" role="img" aria-label="Càrrega recent respecte a l'habitual: ${last.toFixed(1)}, ${st(last)}">
     <rect x="4" width="288" y="${Y(1.3).toFixed(1)}" height="${(Y(.8) - Y(1.3)).toFixed(1)}" fill="var(--ok)" opacity=".18"/>
     <line x1="4" x2="292" y1="104" y2="104" class="chx"/><polyline points="${pts.map(p => `${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join(' ')}" class="chl" stroke="var(--text)"/>
-    ${hs.map(([g, v]) => `<g class="chp" data-t="${chDay(dayBack(g))}: ${v.toFixed(1)}, ${st(v)}"><rect x="${(X(g) - 12).toFixed(1)}" y="0" width="24" height="112"/><line x1="${X(g).toFixed(1)}" x2="${X(g).toFixed(1)}" y1="6" y2="104"/><circle cx="${X(g).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="4"/></g>`).join('')}</svg>
+    ${hs.map(([g, v]) => `<g class="chp" data-t="${chDay(dayBack(g))}: ${v.toFixed(1)}, ${st(v)}"><line x1="${X(g).toFixed(1)}" x2="${X(g).toFixed(1)}" y1="6" y2="104"/><circle cx="${X(g).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="4"/></g>`).join('')}</svg>
     <div class="wkl"><span>${chDay(dayBack(G))}</span><span>ara</span></div>${chLeg([['color-mix(in srgb, var(--ok) 45%, transparent)', 'Franja òptima']])}`, `Ara: ${last.toFixed(1)}, ${st(last)}`);
 }
 // 10. Cada entreno: durada i intensitat
@@ -1270,7 +1503,7 @@ function chScatter(A) {
   return chCard('Durada i intensitat', `<svg class="chs" viewBox="0 0 296 130" role="img" aria-label="${l.length} entrenos segons durada i intensitat">
     ${[0, 5, 10].map(r => `<line x1="22" x2="290" y1="${Y(r)}" y2="${Y(r)}" class="chx"/><text x="16" y="${Y(r) + 3}" text-anchor="end">${r}</text>`).join('')}
     ${[0, mx / 2, mx].map((m, i) => `<text x="${X(m)}" y="126" text-anchor="${['start', 'middle', 'end'][i]}">${m} min</text>`).join('')}
-    ${l.map(a => `<g class="chp" data-t="${TYPES[a.type]}, ${chDay(a.date)}: ${Math.round(a.min)} min, intensitat ${a.rpe}"><circle cx="${X(a.min).toFixed(1)}" cy="${Y(a.rpe).toFixed(1)}" r="10" class="hit"/><circle cx="${X(a.min).toFixed(1)}" cy="${Y(a.rpe).toFixed(1)}" r="4.5" class="pt" style="fill:${ACT_COL[a.type]}"/></g>`).join('')}</svg>
+    ${l.map(a => `<g class="chp" data-t="${TYPES[a.type]}, ${chDay(a.date)}: ${Math.round(a.min)} min, intensitat ${a.rpe}"><line x1="${X(a.min).toFixed(1)}" x2="${X(a.min).toFixed(1)}" y1="8" y2="112"/><circle cx="${X(a.min).toFixed(1)}" cy="${Y(a.rpe).toFixed(1)}" r="10" class="hit"/><circle cx="${X(a.min).toFixed(1)}" cy="${Y(a.rpe).toFixed(1)}" r="4.5" class="pt" style="fill:${ACT_COL[a.type]}"/></g>`).join('')}</svg>
     ${chLeg(chTypes(l).map(k => [ACT_COL[k], TYPES[k]]))}`, `${l.length} entrenos`);
 }
 // 11. Esforç i fatiga de les últimes sessions
@@ -1288,7 +1521,7 @@ const chFive = (title, l, names, k) => l.length < 2 ? '' : chCard(title, chCols(
   `Mitjana: ${(l.reduce((a, s) => a + s[k], 0) / l.length).toFixed(1)} de 5`);
 // Pols mitjà de cada sessió feta amb el rellotge
 function chHr() {
-  const l = S.sessions.filter(s => s.garmin && s.garmin.avg).slice(0, 14).reverse(); if (l.length < 2) return '';
+  const l = wgSegs().filter(s => s.garmin && s.garmin.avg).slice(0, 14).reverse(); if (l.length < 2) return '';
   return chCard('Pols', chCols(l.map(s => s.garmin.avg), l.map(s => +s.date.slice(8)), l.map(s => `${chDay(s.date)}: ${s.garmin.avg} de mitjana${s.garmin.max ? ` · màxim ${s.garmin.max}` : ''}`), () => 'var(--accent-soft)', Math.max(...l.map(s => s.garmin.avg)) * 1.1), `Mitjana: ${Math.round(l.reduce((a, s) => a + s.garmin.avg, 0) / l.length)} ppm`);
 }
 const chFeel = () => chFive('Com han anat', S.sessions.filter(s => s.feel).slice(0, 14).reverse(), FEEL, 'feel');
@@ -1304,11 +1537,31 @@ function chPain(B) {
   return chCard('Dolor', ks.map(k => chRow('', '#e05555', PAIN_Z[k] || k, by[k], B, x => x ? PAIN_L[x] || x : 'cap', by[k].filter(Boolean).length + '×', 10)).join('') + `<div class="chrow chrx"><b></b><span class="wkl"><span>abans</span><span>ara</span></span><em></em></div>`, `${t} ${t === 1 ? 'avís' : 'avisos'}`);
 }
 // 12. Entrenos a casa: cops de cada un
+// Tots els entrenos guiats fets, a casa o dins d'una sessió al pati, cadascun una vegada
+const guided = () => [...homeLog().map(h => ({ date: h.date, name: h.name, min: h.min || homeMin(h.name), home: true })),
+  ...S.sessions.flatMap(s => [...new Set((s.exercises || []).map(e => e.name))].filter(n => HOME_EX().includes(n)).map(name => ({ date: s.date, name, min: homeMin(name), home: false })))];
+const exShort = n => n.replace(' a la barra de casa', '').replace(' a casa', '').replace('Estiraments ', 'Estir. ');
+const hangSec = n => { const p = n === HANGBOARD_EX || n === 'Megos Hang' ? EX_PRESETS[n] : null; return p ? p.sets * p.reps * p.work : 0; };   // segons penjat de debò
+const chDur = s => s < 60 ? `${s} s` : `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}`;
+const inB = (l, B) => l.map(x => ({ ...x, g: ago(x.date) })).filter(x => x.g >= 0 && x.g < B.R);
 function chHome(B) {
-  const by = {}; homeLog().forEach(h => { const g = ago(h.date); if (g < 0 || g >= B.R) return; const i = B.idx(g); (by[h.name] = by[h.name] || Array(B.n).fill(0))[i]++; });
+  const l = inB(guided(), B), by = {}; l.forEach(h => { (by[h.name] = by[h.name] || Array(B.n).fill(0))[B.idx(h.g)]++; });
   const ns = Object.keys(by).sort((a, b) => a < b ? -1 : 1); if (!ns.length) return '';
-  const mx = Math.max(1, ...Object.values(by).flat()), sh = n => n.replace(' a la barra de casa', '').replace(' a casa', ''), tot = ns.reduce((s, n) => s + by[n].reduce((a, b) => a + b, 0), 0);
-  return chCard('A casa', ns.map(n => chRow('', ACT_COL.casa, esc(sh(n)), by[n], B, x => `${x}×`, by[n].reduce((a, b) => a + b, 0) + '×', mx)).join('') + `<div class="chrow chrx"><b></b><span class="wkl"><span>abans</span><span>ara</span></span><em></em></div>`, `${tot} ${tot === 1 ? 'entreno' : 'entrenos'} a casa`);
+  const mx = Math.max(1, ...Object.values(by).flat()), pt = l.filter(h => !h.home).length;
+  return chCard('Entrenos guiats', ns.map(n => chRow('', ACT_COL.casa, esc(exShort(n)), by[n], B, x => `${x}×`, by[n].reduce((a, b) => a + b, 0) + '×', mx)).join('') + `<div class="chrow chrx"><b></b><span class="wkl"><span>abans</span><span>ara</span></span><em></em></div>`, `${l.length} en total${pt ? ` · ${pt} al pati` : ''}`);
+}
+// Barres apilades per tram: series = [[nom, color, valor(x)]]
+function chStack(title, l, series, B, f, read) {
+  const ss = series.filter(s => l.some(s[2])); if (!ss.length) return '';
+  const v = ss.map(s => { const r = Array(B.n).fill(0); l.forEach(x => { r[B.idx(x.g)] += s[2](x); }); return r; }), tot = v[0].map((_, i) => v.reduce((a, r) => a + r[i], 0)), mx = Math.max(...tot);
+  return chCard(title, `<div class="chbars" style="--n:${B.n}">${tot.map((x, i) => { const t = `${B.lab(i)}: ${x ? f(x) : '—'}`;
+    return `<button class="chb" data-t="${t}" aria-label="${t}"><span>${ss.map((s, j) => v[j][i] ? `<i style="height:${(v[j][i] / mx * 100).toFixed(1)}%;background:${s[1]}"></i>` : '').join('')}</span></button>`; }).join('')}</div>${chAxis(B)}${chLeg(ss.map(s => [s[1], s[0]]))}`, read(tot.reduce((a, b) => a + b, 0)));
+}
+const chHang = B => chStack('Temps penjat', inB(guided(), B), [['Megos Hang', 'var(--accent-soft)', x => x.name === 'Megos Hang' ? hangSec(x.name) : 0], ['Hangboard', '#f2c14e', x => x.name === HANGBOARD_EX ? hangSec(x.name) : 0]], B, chDur, t => `Total: ${chDur(t)}`);
+function chStretch(B) {
+  const l = inB(guided(), B), post = new Set(l.filter(x => x.name === 'Estiraments post-escalada').map(x => x.date)), cl = [...new Set(acts(0, B.R).filter(a => a.type === 'escalada').map(a => a.date))];
+  const g = n => x => x.name === n ? x.min : 0;
+  return chStack('Estiraments', l, [['Globals', '#5aa9ff', g('Estiraments globals')], ['Post-escalada', '#3fd1a4', g('Estiraments post-escalada')]], B, chMin, t => `${chMin(t)}${cl.length ? ` · ${cl.filter(d => post.has(d)).length} de ${cl.length} dies d'escalada` : ''}`);
 }
 // 13. Repeticions del Multipack: progrés de cada exercici (es guarden en acabar-lo)
 function chReps() {
@@ -1370,7 +1623,7 @@ function calMove(k) {
   const d = new Date(calMonth.y, calMonth.m + k, 1);
   calMonth = { y: d.getFullYear(), m: d.getMonth() }; calSel = null; render();
 }
-function calPick(ds) { sessEdit = null; delSessAsk = -1; calOpen = ds; render(); document.scrollingElement.scrollTop = 0; }
+function calPick(ds) { delSessAsk = -1; calOpen = ds; render(); document.scrollingElement.scrollTop = 0; }
 function calClose() { calOpen = null; render(); }
 // Setmanes naturals (dilluns a diumenge): k = 0 és l'actual, 1 l'anterior…
 function weekInfo(k, dates) {
@@ -1428,8 +1681,8 @@ function viewProgress() {
   const pts = weeks.map((w, i) => w.best === null ? null : [X(i), Y(w.best), w.best]).filter(Boolean);
   const best = GRADES[Math.max(...sends.map(c => gi(c.grade)))];
   return `<details class="card vdet"><summary><h2>Grau de les vies</h2>${ic('right')}</summary>
-    <p class="muted" style="margin:0 0 6px">Millor: ${dot(best)}<b style="color:var(--text)">${best}</b></p>
-    <svg viewBox="0 0 300 126" width="100%" role="img" aria-label="Millor via encadenada per setmana">
+    <div class="scrw"><p class="chr" aria-live="polite">Millor: ${dot(best)}${best}</p>
+    <div class="scr"><svg viewBox="0 0 300 126" width="100%" role="img" aria-label="Millor via encadenada per setmana">
       <text x="2" y="${Y(hi) - 4}" class="axis">${GRADES[hi]}</text>
       <text x="2" y="${Y(lo) - 4}" class="axis">${GRADES[lo]}</text>
       <line x1="2" x2="298" y1="${Y(hi)}" y2="${Y(hi)}" class="grid"/><line x1="2" x2="298" y1="${Y(lo)}" y2="${Y(lo)}" class="grid"/>
@@ -1440,7 +1693,7 @@ function viewProgress() {
       <line x1="${X(0)}" x2="${X(W - 1)}" y1="112" y2="112" stroke="var(--line)" stroke-width="1" stroke-dasharray="1.5 3"/>
       ${W <= 30 ? weeks.slice(0, -1).map((_, i) => `<circle cx="${X(i)}" cy="112" r="2.2" fill="var(--muted)"/>`).join('') : ''}
       <circle cx="${X(W - 1)}" cy="112" r="4" fill="var(--accent)"/>
-    </svg>
+    </svg>${pts.map(p => { const w = Math.round((p[0] - 14) / (272 / (W - 1))); return chDot(p[0] / 300, p[1] / 126, `${w === W - 1 ? 'Últims 7 dies' : 'Setmana del ' + chDay(dayBack((W - 1 - w) * 7 + 6))}: ${GRADES[p[2]]}`); }).join('')}</div></div>
   </details>`;
 }
 let delSessAsk = -1;
@@ -1499,7 +1752,7 @@ function buildPlan() {
 const PLAN_CATALOG = {
   'Escalada': ['Kilter board', 'Autos', 'Bloc límit', 'Resistència', 'Lliure', 'Volum fàcil', 'Tècnica de peus', '4×4'],
   // Entreno a casa: només 3 opcions
-  'A casa': ['Hangboard a casa', 'Dominades a la barra de casa', 'Multipack'],
+  'A casa': ['Hangboard a casa', 'Megos Hang', 'Dominades a la barra de casa', 'Multipack', 'Estiraments globals', 'Estiraments post-escalada'],
   'Dits i antebraços': ['Suspensions màximes al llistó', 'Dits 5×10', 'Campus', 'Wrist roller', 'Pinça amb disc', 'Curl de canell invers', 'Curl de canell',
     'Repeaters 7/3', 'Penjades a regleta 20 mm', 'Penjades a mà oberta', 'Massilla per als dits'],
   'Esquena': ['Dominades', 'Sèries de dominades', 'Dominades excèntriques', 'Dominades amb llast', 'Remada amb manuelles', 'Remada invertida', 'Lock-off a 90°'],
@@ -1514,6 +1767,9 @@ const PLAN_CATALOG = {
 // Imatges dels exercicis (silueta): nom del pla -> fitxer a exercicis/
 const EXIMG = {
   'Multipack': 'multipack.png',
+  'Megos Hang': 'repeaters.png',
+  'Estiraments globals': 'isquios.png',
+  'Estiraments post-escalada': 'est-extensors.png',
   'Kilter board': 'kilter-board.png',
   'Toes to bar': 'toes-to-bar.png',
   'Esquats': 'esquats.png',
@@ -1650,21 +1906,56 @@ const MUSC_MP = { pack: { core: 1, cames: 1, bracos: 1, espatlles: .3, dits: .2 
 // El Multipack és sempre un sol pack: core, cames i braços intercalats exercici a exercici (1a sèrie de tots, després la 2a de tots)
 // i, al final, els estiraments. Mateix ordre cada cop.
 const mpMain = (() => { const o = [], p = [MP_PARTS.core.ex, MP_PARTS.cames.ex, MP_PARTS.bracos.ex]; for (let j = 0; j < 4; j++) p.forEach(a => { if (a[j]) o.push(a[j]); }); return o; })();
-const MP_G = { pack: { n: 'Multipack', ex: [...mpMain, ...MP_PARTS.estir.ex.map(e => ({ ...e, seg: 1 }))] } };
+// Estiraments guiats: v = segons per costat; gap = segons per canviar de posició
+const MP_G = { pack: { n: 'Multipack', ex: [...mpMain, ...MP_PARTS.estir.ex.map(e => ({ ...e, seg: 1 }))] },
+  glob: { n: 'Estiraments globals', gap: 5, ex: [
+    { n: 'Coll', v: 20, sd: 1, img: 'est-coll.png' },
+    { n: 'Pit a la paret', v: 25, sd: 1, img: 'est-pit-paret.png' },
+    { n: 'Tríceps i dorsals', v: 25, sd: 1, img: 'est-triceps-dorsal.png' },
+    { n: 'Quàdriceps', v: 25, sd: 1, img: 'quadriceps.png' },
+    { n: 'Flexor del maluc', v: 30, sd: 1, img: 'zancades.png' },
+    { n: 'Bessons', v: 30, img: 'flexions-pica.png' },
+    { n: 'Gat', v: 30, img: 'gat.png' },
+    { n: 'Esquena', v: 30, img: 'esquena.png' },
+    { n: 'Abdominals', v: 30, img: 'estirament-abdominals.png' },
+    { n: 'Isquios', v: 30, img: 'isquios.png' },
+    { n: 'Papallona', v: 30, img: 'papallona.png' },
+    { n: 'Obrir cames', v: 30, img: 'obrir-cames.png' },
+    { n: 'Genoll al pit', v: 25, sd: 1, img: 'est-genoll-pit.png' }].map(e => ({ ...e, k: 't', s: 1 })) },
+  post: { n: 'Estiraments post-escalada', gap: 5, ex: [
+    { n: 'Flexors dels dits', v: 30, sd: 1, img: 'estiraments-avantbracos.png' },
+    { n: "Extensors de l'avantbraç", v: 30, sd: 1, img: 'est-extensors.png' },
+    { n: 'Dits oberts', v: 20, sd: 1, img: 'est-dits-oberts.png' },
+    { n: 'Canells', v: 30, img: 'est-canells-pregaria.png' },
+    { n: 'Pit, espatlla i bíceps', v: 30, sd: 1, img: 'est-pit-paret.png' },
+    { n: 'Tríceps i dorsals', v: 30, sd: 1, img: 'est-triceps-dorsal.png' },
+    { n: 'Coll i trapezi', v: 20, sd: 1, img: 'est-coll.png' },
+    { n: 'Dorsals i esquena', v: 40, img: 'esquena.png' },
+    { n: 'Malucs', v: 40, img: 'mobilitat-malucs.png' }].map(e => ({ ...e, k: 't', s: 1 })) } };
+const packOf = n => Object.keys(MP_G).find(g => MP_G[g].n === n) || null;
 // Músculs del Multipack, calculats dels seus exercicis (cada sèrie pesa igual; per costat compta doble; els estiraments pesen un quart)
 const MP_MUSC = { 'L-sit': { core: 1, bracos: .3, espatlles: .3 }, 'Planxa': { core: 1, espatlles: .4 }, 'Elevacions de cames estirat': { core: 1 }, 'Planxa lateral': { core: 1, espatlles: .3 },
   'Deep squats': { cames: 1 }, 'Bessons pujant': { cames: 1 }, 'Pistol squats': { cames: 1, core: .2 }, 'Flexions': { bracos: .7, espatlles: .4, core: .2 }, 'Fons (dips)': { bracos: .8, espatlles: .4 },
-  'Avantbraços': { dits: 1 }, 'Gat': { esquena: .7, core: .3 }, 'Esquena': { esquena: 1 }, 'Abdominals': { core: 1 }, 'Quàdriceps': { cames: 1 }, 'Papallona': { cames: 1 }, 'Isquios': { cames: 1 }, 'Obrir cames': { cames: 1 } };
-MUSC_MP.pack = (() => { const r = {}; MP_G.pack.ex.forEach(e => { const w = (e.seg ? .25 : 1) * e.s * (e.sd ? 2 : 1), m = MP_MUSC[e.n] || {}, t = Object.values(m).reduce((a, b) => a + b, 0) || 1; Object.entries(m).forEach(([k, v]) => { r[k] = (r[k] || 0) + w * v / t; }); }); return r; })();
+  'Avantbraços': { dits: 1 }, 'Gat': { esquena: .7, core: .3 }, 'Esquena': { esquena: 1 }, 'Abdominals': { core: 1 }, 'Quàdriceps': { cames: 1 }, 'Papallona': { cames: 1 }, 'Isquios': { cames: 1 }, 'Obrir cames': { cames: 1 },
+  'Coll': { espatlles: 1 }, 'Coll i trapezi': { espatlles: .7, esquena: .3 }, 'Pit a la paret': { antag: .6, espatlles: .4 }, 'Pit, espatlla i bíceps': { antag: .4, espatlles: .3, bracos: .3 }, 'Tríceps i dorsals': { bracos: .5, esquena: .5 },
+  'Flexor del maluc': { cames: 1 }, 'Bessons': { cames: 1 }, 'Genoll al pit': { cames: 1 }, 'Malucs': { cames: 1 }, 'Dorsals i esquena': { esquena: 1 },
+  'Flexors dels dits': { dits: 1 }, "Extensors de l'avantbraç": { dits: 1 }, 'Dits oberts': { dits: 1 }, 'Canells': { dits: 1 } };
+Object.keys(MP_G).forEach(g => { const r = {}; MP_G[g].ex.forEach(e => { const w = (e.seg ? .25 : 1) * e.s * (e.sd ? 2 : 1), m = MP_MUSC[e.n] || {}, t = Object.values(m).reduce((a, b) => a + b, 0) || 1; Object.entries(m).forEach(([k, v]) => { r[k] = (r[k] || 0) + w * v / t; }); }); MUSC_MP[g] = r; });
 let mp = null;
 const mpTarget = e => e.k === 'r' ? (S.mpReps && S.mpReps[e.n]) || e.v : e.v;
 function mpBuild(g) {
-  const ex = MP_G[g].ex, units = [];
-  [0, 1].forEach(seg => { const ids = ex.map((e, ei) => ei).filter(ei => (ex[ei].seg || 0) === seg), maxS = Math.max(...ids.map(ei => ex[ei].s));
+  const ex = MP_G[g].ex, gap = MP_G[g].gap, units = [];
+  [0, 1].forEach(seg => { const ids = ex.map((e, ei) => ei).filter(ei => (ex[ei].seg || 0) === seg); if (!ids.length) return; const maxS = Math.max(...ids.map(ei => ex[ei].s));
     for (let r = 1; r <= maxS; r++) ids.forEach(ei => { if (ex[ei].s >= r) units.push({ ei, s: r }); }); });   // sèries intercalades
   const st = [{ t: 'ready', end: 3 }];
   units.forEach((u, ui) => {
     const e = ex[u.ei];
+    if (gap) {   // estiraments: esquerra i dreta seguides, amb uns segons per canviar
+      const nx = units[ui + 1], sd = e.sd ? ['Esquerra', 'Dreta'] : [null];
+      sd.forEach((side, k) => { st.push({ t: 'work', ei: u.ei, s: 1, u: ui, side, v: e.v, end: e.v }); if (sd[k + 1]) st.push({ t: 'rest', ei: u.ei, s: 1, u: ui + .4, side: sd[k + 1], end: gap, short: true }); });
+      if (nx) st.push({ t: 'rest', ei: nx.ei, s: 1, u: ui + .5, side: ex[nx.ei].sd ? 'Esquerra' : null, end: gap });
+      return;
+    }
     if (e.k === 'c') for (let r = 1; r <= e.reps; r++) {
       st.push({ t: 'work', ei: u.ei, s: u.s, u: ui, r, nr: e.reps, v: e.on, end: e.on });
       if (r < e.reps) st.push({ t: 'rest', ei: u.ei, s: u.s, u: ui + .4, r, nr: e.reps, end: e.off, short: true });
@@ -1674,25 +1965,25 @@ function mpBuild(g) {
   });
   return st;
 }
-function startMultipack(g, fresh) {
+function startMultipack(g = 'pack', fresh, from) {
   if (itvRun) return go('timer');
-  if (mp || homeOn('Multipack').length >= homeMax('Multipack')) return;
-  g = 'pack'; audioOn();
-  const sv = fresh ? null : mpSaved();
-  mp = { g, t0: Date.now() - (sv ? sv.el : 0), steps: mpBuild(g), i: 0, val: 0, lastv: sv ? sv.lastv : {}, best: sv ? sv.best : {}, timer: null, last: 0, warned: false };
+  if (mp || (from !== 'session' && homeOn(MP_G[g].n).length >= homeMax(MP_G[g].n))) return;
+  audioOn(); itvSeq++;
+  const sv = fresh ? null : mpSaved(g);
+  mp = { g, from, t0: Date.now() - (sv ? sv.el : 0), steps: mpBuild(g), i: 0, val: 0, lastv: sv ? sv.lastv : {}, best: sv ? sv.best : {}, timer: null, last: 0, warned: false };
   itvFrom = null; hgView = false; go('timer'); mpGo(sv ? sv.i : 0, Date.now());
 }
 // El punt on ets es guarda a cada pas: si surts, canvies de pestanya o es tanca l'app, el pots continuar el mateix dia
-const MP_KEY = 'escalada-multipack';
-function mpSaved() {
-  try { const d = JSON.parse(localStorage.getItem(MP_KEY)); return d && d.date === today() && d.i > 0 && d.n === mpBuild('pack').length ? d : null; } catch { return null; }
+const MP_KEY = 'escalada-multipack', mpKey = g => g === 'pack' ? MP_KEY : `${MP_KEY}-${g}`;
+function mpSaved(g = 'pack') {
+  try { const d = JSON.parse(localStorage.getItem(mpKey(g))); return d && d.date === today() && d.i > 0 && d.n === mpBuild(g).length ? d : null; } catch { return null; }
 }
 function mpKeep() {
   const m = mp; if (!m || m.done) return;
   const off = m.pausedAt ? Date.now() - m.pausedAt : 0;
-  try { localStorage.setItem(MP_KEY, JSON.stringify({ date: today(), i: m.i, n: m.steps.length, el: Date.now() - m.t0 - off, lastv: m.lastv, best: m.best || {} })); } catch {}
+  try { localStorage.setItem(mpKey(m.g), JSON.stringify({ date: today(), i: m.i, n: m.steps.length, el: Date.now() - m.t0 - off, lastv: m.lastv, best: m.best || {} })); } catch {}
 }
-function mpForget() { try { localStorage.removeItem(MP_KEY); } catch {} }
+function mpForget(g = 'pack') { try { localStorage.removeItem(mpKey(g)); } catch {} }
 function mpStop() { if (mp) { mpKeep(); clearTimeout(mp.timer); mp = null; } wakeSync(); }
 function mpQuit() { mpStop(); go('session'); }
 function mpGo(i, t0) {
@@ -1713,10 +2004,11 @@ function mpSkip() { const m = mp; if (m && m.steps[m.i].t === 'rest') mpAdvance(
 function mpLog() { const m = mp, st = m && m.steps[m.i]; if (!st || st.t !== 'log') return; const nm = MP_G[m.g].ex[st.ei].n; m.lastv[nm] = m.val; m.best = m.best || {}; m.best[nm] = Math.max(m.best[nm] || 0, m.val); (S.mpReps = S.mpReps || {})[nm] = m.best[nm]; save(); mpAdvance(Date.now(), false); }
 function mpFinish() {
   const m = mp; clearTimeout(m.timer); m.done = true; sndDone();
-  mpForget();
-  homeAdd('Multipack', { g: m.g, reps: { ...m.best }, min: Math.max(1, Math.round((Date.now() - m.t0) / 60000)) }); save();
-  mpDraw(); wakeSync(); toast(`+${G_HOME} tirades`);
-  setTimeout(() => { if (mp && mp.done) { mpStop(); if (tab === 'timer') go('session'); } }, 2600);
+  mpForget(m.g);
+  const ses = m.from === 'session' && S.active;   // al pati queda dins de la sessió; a casa, a l'historial de casa
+  if (ses) sesExMark(MP_G[m.g].n, true); else homeAdd(MP_G[m.g].n, { g: m.g, reps: { ...m.best }, min: Math.max(1, Math.round((Date.now() - m.t0) / 60000)) });
+  save(); mpDraw(); wakeSync(); toast(ses ? 'Fet' : `+${G_HOME} tirades`);
+  setTimeout(() => { if (mp === m) { mpStop(); if (tab === 'timer') go('session'); } }, 2600);
 }
 // Pausa: guarda el temps que quedava i el recupera en continuar
 function mpPause() {
@@ -1777,44 +2069,45 @@ function mpImg(e, g) { return `<img src="exercicis/${e && e.img ? e.img : 'multi
 const mpCls = (m, st) => 'card hg mpw ' + (m.done ? 'done' : st.t === 'work' ? 'work' : st.t === 'log' ? 'setrest lg' : st.t) + (st.t === 'work' && MP_G[m.g].ex[st.ei].k === 'n' ? ' nx' : '') + (m.paused ? ' paused' : '');
 function mpInner() {
   const m = mp, g = MP_G[m.g], st = m.steps[m.i], e = g.ex[st.ei || 0], k = e.k;
-  const nm = st.t === 'rest' && !st.short ? `Següent: ${esc(e.n)}` : st.t === 'ready' ? esc(g.n) : esc(e.n);
+  const nm = m.done && g.gap ? esc(g.n) : st.t === 'rest' && !st.short ? `Següent: ${esc(e.n)}` : st.t === 'ready' ? esc(g.n) : esc(e.n);
   const sd = st.side ? `<span class="mpside">${st.side}</span>` : '';
-  const det = st.t === 'work' || st.t === 'log' || st.t === 'rest' ? (k === 'n' ? '' : `${sd}<small>${st.r ? `rep ${st.r}/${st.nr} · ` : ''}sèrie ${st.s}/${e.s}</small>`) : '';
+  const det = m.done && g.gap ? '' : st.t === 'work' || st.t === 'log' || st.t === 'rest' ? (k === 'n' ? '' : g.gap ? sd : `${sd}<small>${st.r ? `rep ${st.r}/${st.nr} · ` : ''}sèrie ${st.s}/${e.s}</small>`) : '';
   const isLog = st.t === 'log', manual = !st.end && !isLog && st.t === 'work';
   const val = isLog ? `<b id="mpval">${m.val}</b>` : k === 'n' && st.t === 'work' ? '' : st.t === 'work' && k === 'r' ? `<b id="mpn">${st.v}</b><span class="mpx">×</span>` : `<b id="mpn">${st.end}</b>`;
   const btn = manual ? `<button class="hg-btn mpok" aria-label="${k === 'n' ? 'Següent' : 'Fet'}" onclick="mpOk()">${ic(k === 'n' ? 'next' : 'check')}</button>`
     : isLog ? `<button class="hg-btn mpok" aria-label="Desar" onclick="mpLog()">${ic('check')}</button>`
     : `<button class="hg-btn" aria-label="${m.paused ? 'Continuar' : 'Pausa'}" onclick="mpPause()">${ic(m.paused ? 'play' : 'pause')}</button>`;
   // Controls: reiniciar l'exercici, saltar el descans (només al descans) i passar a l'exercici següent
-  const ctl = `<div class="mpctl"><button aria-label="Exercici anterior" onclick="mpBack()">${ic('back')}<span>Enrere</span></button><button aria-label="Reiniciar" onclick="mpRestart()">${ic('restart')}<span>Reiniciar</span></button>${st.t === 'rest' && !st.short ? `<button aria-label="Saltar el descans" onclick="mpSkip()">${ic('next')}<span>Descans</span></button>` : ''}<button aria-label="Passar a l'exercici següent" onclick="mpSkipEx()">${ic('skip')}<span>Passar</span></button></div>`;
+  const ctl = `<div class="mpctl"><button aria-label="Exercici anterior" onclick="mpBack()">${ic('back')}<span>Enrere</span></button><button aria-label="Reiniciar" onclick="mpRestart()">${ic('restart')}<span>Reiniciar</span></button>${st.t === 'rest' && !st.short && !g.gap ? `<button aria-label="Saltar el descans" onclick="mpSkip()">${ic('next')}<span>Descans</span></button>` : ''}<button aria-label="Passar a l'exercici següent" onclick="mpSkipEx()">${ic('skip')}<span>Passar</span></button></div>`;
   // sèries fetes de l'exercici actual (les unitats anteriors són les ja acabades)
   const done = ei => new Set(m.steps.filter(x => (x.t === 'work' || x.t === 'log') && x.ei === ei && x.u < st.u).map(x => x.s)).size;
-  const sets = k === 'n' || !e.s ? '' : [...Array(e.s)].map((_, i) => `<i class="${m.done || done(st.ei) > i ? 'done' : (st.t === 'work' || st.t === 'log') && st.s === i + 1 ? 'cur' : ''}"></i>`).join('');
-  const exs = g.ex.map((x, i) => { const dn = m.done ? x.s : done(i), f = Math.min(1, (dn + (i === st.ei && (st.t === 'work' || st.t === 'log') ? .5 : 0)) / x.s); return `<i class="${f >= 1 ? 'done' : ''}" style="--f:${f}"><b></b></i>`; }).join('');
+  const sets = k === 'n' || !e.s || g.gap ? '' : [...Array(e.s)].map((_, i) => `<i class="${m.done || done(st.ei) > i ? 'done' : (st.t === 'work' || st.t === 'log') && st.s === i + 1 ? 'cur' : ''}"></i>`).join('');
+  const exs = g.ex.map((x, i) => { const ws = g.gap ? m.steps.map((q, j) => q.t === 'work' && q.ei === i ? j : -1).filter(j => j >= 0) : null;   // estiraments: mig punt per costat
+    const dn = m.done ? x.s : ws ? ws.filter(j => j < m.i).length / ws.length : done(i), f = Math.min(1, (dn + (i === st.ei && (st.t === 'work' || st.t === 'log') ? .5 / (ws ? ws.length : 1) : 0)) / x.s); return `<i class="${f >= 1 ? 'done' : ''}" style="--f:${f}"><b></b></i>`; }).join('');
   const stage = isLog ? ' style="touch-action:none;user-select:none" onpointerdown="mpDown(event)" onpointermove="mpMove(event)" onpointerup="mpUp(event)" onpointercancel="mpUp(event)"' : '';
   return `<button class="dayback" aria-label="Sortir" onclick="mpQuit()"><svg viewBox="0 0 24 24"><path d="M15 5L8 12L15 19"/></svg></button>
     <div class="hg-stage"${stage}><div class="hg-glow"></div>
       <svg class="hg-ring" viewBox="0 0 200 200" aria-hidden="true"><circle class="t" cx="100" cy="100" r="88"/><circle class="p" id="mpr" cx="100" cy="100" r="88" style="stroke-dasharray:${HG_C.toFixed(1)};stroke-dashoffset:0"/></svg>
       <div class="hg-mid"><span class="hg-img">${mpImg(e, m.g)}</span><span class="hg-pause" aria-hidden="true"><i></i><i></i></span>${m.done ? '' : val}${isLog ? '<span class="mphint" aria-hidden="true">‹ +1 &nbsp;·&nbsp; −1 ›</span>' : ''}
-        <span class="hg-win" aria-hidden="true">${ic('check')}<em>+${G_HOME}<small>${ic('star')}</small></em></span></div></div>
+        <span class="hg-win" aria-hidden="true">${ic('check')}${m.from === 'session' ? '' : `<em>+${G_HOME}<small>${ic('star')}</small></em>`}</span></div></div>
 <div class="mprow">${isLog ? '<button aria-label="Una menys" onclick="mpBump(-1)">−</button>' : ''}<p class="mplabel"><b>${nm}</b>${det}</p>${isLog ? '<button aria-label="Una més" onclick="mpBump(1)">+</button>' : ''}</div>
     <div class="hg-sets mpex" aria-hidden="true">${exs}</div>
     <div class="hg-reps" aria-hidden="true">${sets}</div>${m.done ? '' : btn + ctl}`;
 }
 function mpDraw() {
   const w = $('mpw'); if (!w || !mp) return;
-  const st = mp.steps[mp.i]; w.className = mpCls(mp, st); w.innerHTML = mpInner();
+  const st = mp.steps[mp.i]; w.className = mpCls(mp, st) + (MP_G[mp.g].gap ? ' st' : ''); w.innerHTML = mpInner();
   if (mp.paused) mpDrawTick(mp.paused / 1000, st);
 }
 function mpDrawTick(left, st) {
   const r = $('mpr'); if (r) r.style.strokeDashoffset = (HG_C * (1 - Math.max(0, Math.min(1, left / st.end)))).toFixed(1);
   const n = $('mpn'); if (n) { const v = String(Math.max(0, Math.ceil(left))); if (n.textContent !== v) n.textContent = v; }
 }
-function viewMp() { return `<div class="${mpCls(mp, mp.steps[mp.i])}" id="mpw">${mpInner()}</div>`; }
-const homeMin = name => { const p = EX_PRESETS[name]; return p ? Math.round((p.sets * (p.reps * p.work + (p.reps - 1) * p.rest) + (p.sets - 1) * p.setRest) / 60) : name === 'Multipack' ? 40 : HOME_MIN; };
+function viewMp() { return `<div class="${mpCls(mp, mp.steps[mp.i])}${MP_G[mp.g].gap ? ' st' : ''}" id="mpw">${mpInner()}</div>`; }
+const homeMin = name => { const p = EX_PRESETS[name]; return p ? Math.round((p.sets * (p.reps * p.work + (p.reps - 1) * p.rest) + (p.sets - 1) * p.setRest) / 60) : name === 'Multipack' ? 40 : packOf(name) ? Math.round(mpBuild(packOf(name)).reduce((a, x) => a + x.end, 0) / 60) : HOME_MIN; };
 function homePast(ds, name) {
   if (ds > today() || homeOn(name, ds).length >= homeMax(name)) return;
-  homeLog().push({ date: ds, name, t: new Date(ds + 'T12:00:00').getTime(), min: homeMin(name), ...(name === 'Multipack' ? { g: 'pack' } : {}) }); save(); render();
+  homeLog().push({ date: ds, name, t: new Date(ds + 'T12:00:00').getTime(), min: homeMin(name), ...(packOf(name) ? { g: packOf(name) } : {}) }); save(); render();
 }
 function homeDel(ds, name) { const l = homeLog(); for (let k = l.length - 1; k >= 0; k--) if (l[k].date === ds && l[k].name === name) { l.splice(k, 1); break; } save(); render(); }
 function homeUndo(name) {
@@ -1835,14 +2128,15 @@ function viewHomeCard(list = homeItems()) {
     const dots = [...Array(homeMax(name))].map((_, k) => `<i class="${t[k] ? 'on' : ''}">${t[k] ? ic('check') : ''}</i>`).join('');
     const act = full ? `<button class="small hmdone" aria-label="Desfer l'última" onclick="homeUndo('${name}')">${ic('check')}</button>`
       : `<button class="small ${wait > 0 ? '' : 'primary'}" style="flex:none" onclick="homeTap('${name}')">${EX_PRESETS[name] ? ic('play') + 'Timer' : ic('check') + 'Fet'}</button>`;
-    if (name === 'Multipack') {
-      const sv = full ? null : mpSaved(), tot = sv ? mpBuild('pack').length : 0;
-      return `<li class="hmrow"><span class="hmdots" aria-label="${t.length} de ${homeMax(name)}">${dots}</span><span style="flex:1;min-width:0"><b>${exLabel(name)}</b><small class="muted exttot">${sv ? `A mitges · ${Math.round(sv.i / tot * 100)} % · <a href="#" onclick="mpForget();render();return false">De nou</a>` : 'Core · Cames · Braços · Estiraments'}</small></span>${full ? `<button class="small hmdone" aria-label="Desfer l'última" onclick="homeUndo('Multipack')">${ic('check')}</button>` : `<button class="small primary" style="flex:none" onclick="startMultipack()">${ic('play')}${sv ? 'Continuar' : 'Començar'}</button>`}</li>`;
+    const g = packOf(name);
+    if (g) {
+      const sv = full ? null : mpSaved(g), tot = sv ? mpBuild(g).length : 0;
+      return `<li class="hmrow"><span class="hmdots" aria-label="${t.length} de ${homeMax(name)}">${dots}</span><span style="flex:1;min-width:0"><b>${exLabel(name)}</b><small class="muted exttot">${sv ? `A mitges · ${Math.round(sv.i / tot * 100)} % · <a href="#" onclick="mpForget('${g}');render();return false">De nou</a>` : g === 'pack' ? 'Core · Cames · Braços · Estiraments' : `${homeMin(name)} min`}</small></span>${full ? `<button class="small hmdone" aria-label="Desfer l'última" onclick="homeUndo('${name}')">${ic('check')}</button>` : `<button class="small primary" style="flex:none" onclick="startMultipack('${g}')">${ic('play')}${sv ? 'Continuar' : 'Començar'}</button>`}</li>`;
     }
     return `<li class="hmrow"><span class="hmdots" aria-label="${t.length} de ${homeMax(name)}">${dots}</span>
       <span style="flex:1;min-width:0"><b>${exLabel(name)}</b>${wait > 0 ? `<small class="muted exttot">2a d'aquí ${fmtWait(wait)}</small>` : EX_PRESETS[name] ? `<small class="muted exttot">${itvPresetLabel(EX_PRESETS[name])}</small>` : ''}</span>${act}</li>`;
   }).join('');
-  return `<div class="card" id="homecard"><div class="cardhead"><h2>A casa</h2><span class="tag">${ic('home')}Hangboard 2 cops</span></div><ul class="list">${rows}</ul></div>`;
+  return `<div class="card" id="homecard"><div class="cardhead"><h2>A casa</h2>${list.includes(HANGBOARD_EX) ? `<span class="tag">${ic('home')}Hangboard 2 cops</span>` : ''}</div><ul class="list">${rows}</ul></div>`;
 }
 // Avís quan ja toca la segona vegada (si els recordatoris estan activats i l'app és oberta)
 function homeRemind() {
@@ -2047,8 +2341,8 @@ let pastAsk = false;
 function beginPast(d) {
   if (S.active || !d || d > today()) return;
   const color = gradeAt(gi(S.profile.maxGrade) - 1).split(' ')[0];
-  S.active = { id: Date.now(), date: d, past: true, dur: 90, start: Date.now(), type: 'escalada', climbs: [], exercises: [], warmup: null, pick: { color, level: 'fàcil', style: 'bloc', result: 'flash' } };
-  pastAsk = false; calOpen = null; save(); go('session');
+  S.active = { id: Date.now(), date: d, past: true, dur: 90, start: Date.now(), type: 'escalada', fin: true, climbs: [], exercises: [], warmup: null, pick: { color, level: 'fàcil', style: 'bloc', result: 'flash' } };
+  finParts(S.active); pastAsk = false; calOpen = null; save(); go('session');
 }
 function viewPastAsk() {
   const y = new Date(); y.setDate(y.getDate() - 1);
@@ -2101,7 +2395,7 @@ const REHAB = [
 ];
 const REHAB_PREVENT = ['Escalfa sempre: dits, espatlles, colze', 'Càrrega: màxim +10% per setmana', '48 h entre sessions fortes de dits', 'Evita el full crimp amb dits freds o cansats', 'Primer dolor: para', 'Antagonistes 2-3×/setmana', 'Dorm bé'];
 const phaseBar = n => `<div class="phases">${REHAB.map((_, k) => `<i class="${k < n ? 'on' : ''}"></i>`).join('')}</div>`;
-const HARD_FINGER = ['Hangboard a casa', 'Kilter board','Bloc límit', 'Campus', 'Suspensions màximes al llistó', 'Dits 5×10', 'Repeaters 7/3', 'Penjades a regleta 20 mm', '4×4'];
+const HARD_FINGER = ['Hangboard a casa', 'Megos Hang', 'Kilter board','Bloc límit', 'Campus', 'Suspensions màximes al llistó', 'Dits 5×10', 'Repeaters 7/3', 'Penjades a regleta 20 mm', '4×4'];
 // Avantbraç sense càrrega de politja: no se senyala amb ⚠ encara que sigui del grup de dits
 const FOREARM_OK = ['Wrist roller', 'Curl de canell invers', 'Curl de canell', 'Massilla per als dits'];
 const injList = () => (S.injuries = S.injuries || []);
@@ -2109,7 +2403,7 @@ const injById = id => injList().find(j => j.id === id);
 const injName = j => `${j.zone} · ${j.finger.toLowerCase()} ${j.hand}`;
 // Exercicis del pla que poden carregar el dit lesionat (es marquen amb ⚠)
 function injRisk(name) {
-  return injList().some(j => j.phase <= 2 ? PLAN_CATALOG['Escalada'].concat(PLAN_CATALOG['Dits i antebraços'], PLAN_CATALOG['Esquena'], ['Hangboard a casa', 'Dominades a la barra de casa']).includes(name) && !FOREARM_OK.includes(name)
+  return injList().some(j => j.phase <= 2 ? PLAN_CATALOG['Escalada'].concat(PLAN_CATALOG['Dits i antebraços'], PLAN_CATALOG['Esquena'], ['Hangboard a casa', 'Megos Hang', 'Dominades a la barra de casa']).includes(name) && !FOREARM_OK.includes(name)
     : j.phase === 3 ? HARD_FINGER.includes(name) : false);
 }
 const exIcon = n => EXIMG[n] ? `<img class="exi" src="exercicis/${EXIMG[n]}" alt="" loading="lazy">` : '';
@@ -2223,7 +2517,7 @@ function planLoad(i) {
   l.forEach(n => {
     const home = isHomeEx(n), climb = isClimbEx(n), L = climb ? avg / cl.length : home ? homeMin(n) * (HOME_RPE_BY[n] || HOME_RPE) * homeMax(n) : PLAN_CATALOG['Recuperació'].includes(n) ? 20 : 60;
     r[climb ? 'escalada' : home ? 'casa' : 'gym'] += L;
-    const mu = n === 'Multipack' ? MUSC_MP.pack : muscOf(n);
+    const mu = muscOf(n);
     if (mu) Object.entries(spread([mu], L)).forEach(([k, v]) => { m[k] = (m[k] || 0) + v; });
   });
   return { r, m, tot: r.escalada + r.gym + r.casa };
@@ -2522,11 +2816,11 @@ function fine(m, name, r = {}) {
   Object.entries(m).forEach(([g, v]) => { const d = (FM_EX[name] || {})[g] || FM_DEF[g]; if (!d) return; const t = Object.values(d).reduce((a, b) => a + b, 0); Object.entries(d).forEach(([k, w]) => { r[k] = (r[k] || 0) + v * w / t; }); });
   return r;
 }
-let mpFine = null;   // repartiment del Multipack sencer (suma 1), calculat dels seus exercicis
-function fineMp() {
-  if (mpFine) return mpFine;
-  const r = {}; MP_G.pack.ex.forEach(e => fine(spread([MP_MUSC[e.n] || {}], (e.seg ? .25 : 1) * e.s * (e.sd ? 2 : 1)), e.n, r));
-  const t = Object.values(r).reduce((a, b) => a + b, 0) || 1; Object.keys(r).forEach(k => { r[k] /= t; }); return mpFine = r;
+const mpFine = {};   // repartiment de cada pack sencer (suma 1), calculat dels seus exercicis
+function fineMp(g = 'pack') {
+  if (mpFine[g]) return mpFine[g];
+  const r = {}; MP_G[g].ex.forEach(e => fine(spread([MP_MUSC[e.n] || {}], (e.seg ? .25 : 1) * e.s * (e.sd ? 2 : 1)), e.n, r));
+  const t = Object.values(r).reduce((a, b) => a + b, 0) || 1; Object.keys(r).forEach(k => { r[k] /= t; }); return mpFine[g] = r;
 }
 // ---------- Mapa del cos ----------
 // art/cos.png: la làmina d'anatomia, de davant i d'esquena. A cada píxel, R / 4 = múscul (índex de COS), G = línies del dibuix (colors plans, sense ombres), B = transparència
@@ -2586,6 +2880,7 @@ function yearSummary(y = yearNow()) {
   const row = (k, v, s) => `<div class="pf-row"><span>${k}</span><b>${v}${s ? ` <small>${s}</small>` : ''}</b></div>`;
   const tst = TESTS.map(t => { const v = T.filter(x => x[t.k]).map(x => x[t.k]); return v.length > 1 ? row(t.n.replace(/ màxim.*/, ''), `${v[0]} → ${v[v.length - 1]}`, t.u) : ''; }).join('');
   const act = Object.keys(TYPES).filter(t => l.some(a => a.type === t));
+  const gd = guided().filter(x => x.date.slice(0, 4) === String(y)), hs = gd.reduce((a, x) => a + hangSec(x.name), 0), sm = gd.filter(x => isStretch(x.name)).reduce((a, x) => a + x.min, 0);
   gSheet(`<div class="wsum ysum"><h2>El teu ${y}</h2>
     <div class="wsh"><b>${gFmt(Math.round(c.load))}</b><span>esforç</span>${trend(c.load, actSum(p).load)}</div>
     <div class="stats"><div class="stat"><b>${days.length}</b><span>dies</span></div><div class="stat"><b>${Math.round(c.min / 60)}<small> h</small></b><span>temps</span></div><div class="stat"><b>${c.n}</b><span>entrenos</span></div></div>
@@ -2594,7 +2889,7 @@ function yearSummary(y = yearNow()) {
         return `<button class="chb" data-t="${t}" aria-label="${t}"><span>${act.map(k => { const v = actSum(x.filter(a => a.type === k)).load; return v ? `<i style="height:${(v / mx * 100).toFixed(1)}%;background:${ACT_COL[k]}"></i>` : ''; }).join('')}</span><small>${MONTHS[i][0]}</small></button>`; }).join('')}</div>${chLeg(act.map(t => [ACT_COL[t], TYPES[t]]))}</div>
     ${mt ? `<h3>El teu cos</h3>${bodyMap(l)}` : ''}
     <h3>Rècords</h3>
-    ${mt ? row('Múscul més treballat', MUSC.find(m => m[0] === mt[0])[1]) : ''}${row('Setmana més forta', gFmt(Math.round(wk[1])), chDay(wk[0]))}${row('Dia més fort', gFmt(Math.round(dy[1])), chDay(dy[0]))}${row('Entreno més llarg', chMin(lg.min), chDay(lg.date))}${row('Setmanes seguides', best)}
+    ${mt ? row('Múscul més treballat', MUSC.find(m => m[0] === mt[0])[1]) : ''}${row('Setmana més forta', gFmt(Math.round(wk[1])), chDay(wk[0]))}${row('Dia més fort', gFmt(Math.round(dy[1])), chDay(dy[0]))}${row('Entreno més llarg', chMin(lg.min), chDay(lg.date))}${row('Setmanes seguides', best)}${hs ? row('Temps penjat', chDur(hs)) : ''}${sm ? row('Estiraments', chMin(sm)) : ''}
     ${tst ? `<h3>Test mensual</h3>${tst}` : ''}
     <button class="primary" onclick="gClose()">Som-hi</button></div>`, 'wsheet');
 }
@@ -2742,15 +3037,249 @@ function profileFx() {
   if (!on) { if (f) f.remove(); document.body.classList.remove('pfx-on'); return; }
   if (f && f.dataset.k === String(e)) return;
   if (f) f.remove();
-  const ti = gTi(e), h1 = (e * 47 + ti * 23) % 360, h2 = (h1 + 35 + (e % 5) * 28) % 360;
+  const ti = gTi(e), h1 = oHue(e), h2 = (h1 + 35 + (e % 5) * 28) % 360;
   f = document.createElement('div'); f.id = 'pfx'; f.dataset.k = e; f.className = 'pfx t' + ti; f.setAttribute('aria-hidden', 'true'); f.style.cssText = `--h1:${h1};--h2:${h2}`;
   f.innerHTML = '<i class="pf-glow"></i><i class="pf-rays"></i>' + (ti >= 7 ? '<i class="pf-neb"></i><i class="pf-stars"></i>' : '') + (ti >= 8 ? '<i class="pf-wave"></i><i class="pf-wave w2"></i>' : '');
   document.body.appendChild(f); document.body.classList.add('pfx-on');
 }
+// ---- Esferes dibuixades amb WebGL ----
+// Cada esfera té una escena pròpia dins del vidre (ORB_L: escena, tonalitat, segona tonalitat, saturació, llum). Un sol context de
+// WebGL les pinta totes: a les llistes, una vegada i prou (imatge fixa); a la revelació, a cada fotograma. Sense WebGL queden les de CSS.
+const ORB_L = ('clay,26,16,45,38|clay,220,30,6,46|clay,14,28,58,46|cat,158,185,60,58|swirl,72,95,55,38|cat,42,20,92,54|swirl,14,34,68,42|swirl,44,30,40,78|cat,346,10,84,48|cat,262,300,58,66|cat,212,190,86,52|swirl,8,340,82,60|swirl,36,48,90,48|swirl,40,24,46,66|cat,96,60,58,44|swirl,134,90,52,30|cat,206,230,18,70|swirl,122,160,20,58|cat,22,48,86,46|swirl,150,120,58,44|swirl,250,40,8,16|'
+  + 'swirl,34,18,96,46|swirl,176,196,72,50|gem,350,20,84,38|gem,46,28,92,56|gem,84,60,74,48|gem,262,290,26,20|gem,200,320,22,76|swirl,222,44,82,36|gem,54,36,94,58|gem,148,170,82,38|gem,222,200,88,46|gem,354,330,92,44|gem,278,320,70,54|swirl,330,190,30,82|aurora,152,280,84,52|ecl,34,16,92,56|storm,218,260,46,54|lava,18,40,92,46|ice,196,220,56,72|lava,6,28,96,48|'
+  + 'water,190,160,82,50|star,48,30,96,58|storm,52,220,92,56|neb,290,200,80,56|aurora,186,230,76,56|swirl,196,240,52,64|water,170,200,72,58|land,18,280,86,56|moon,226,250,58,56|flame,150,190,86,50|ice,210,270,66,66|flor,304,46,76,62|cat,172,90,52,66|water,206,190,28,66|water,276,170,70,56|com,200,40,84,60|met,226,300,72,60|frac,44,28,92,54|flame,14,46,98,52|'
+  + 'eye,16,46,96,50|eye,186,280,86,46|star,316,190,82,70|eye,112,60,82,44|land,42,16,90,54|water,226,160,82,34|lava,32,8,88,40|gal,214,320,62,68|frac,338,30,82,54|eye,68,130,90,46|flame,8,300,96,50|eye,358,28,96,46|plan,26,200,72,48|frac,22,350,76,42|'
+  + 'plan,206,34,74,54|ecl,4,28,98,52|temp,42,12,90,54|temp,208,46,80,60|moon,160,280,62,54|temp,178,210,82,48|land,336,44,80,62|frac,48,36,98,54|tree,132,50,78,52|'
+  + 'star,336,30,84,68|flor,322,48,86,64|star,46,210,94,64|frac,318,46,88,64|eye,268,48,88,54|star,270,190,86,64|flor,44,14,94,60|land,350,44,90,64|'
+  + 'nova,204,22,92,56|puls,186,280,92,58|quas,216,26,92,58|gal,226,30,84,62|hole,24,214,94,56|nova,46,290,98,60|frac,292,140,96,56|orig,44,200,92,64|tot,200,320,96,62').split('|').map(x => { const p = x.split(','); return [p[0], ...p.slice(1).map(Number)]; });
+const oHue = i => ORB_L[i][1];
+const oRgb = (h, s, l) => { s = Math.min(100, s) / 100; l = Math.min(100, l) / 100; const f = n => { const k = (n + (h + 360) / 30) % 12; return l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1)); }; return [f(0), f(8), f(4)]; };
+const oCol = i => { const [, a, b, s, l] = ORB_L[i]; return [oRgb(a, s, l), oRgb(a + 14, s, Math.min(94, l + 28)), oRgb(b, Math.min(100, s + 6), Math.min(82, l + 14)), oRgb(b, s * .8, Math.max(5, l * .22))]; };
+const O_EXT = [1.1, 1.1, 1.14, 1.5, 1.8, 1.9, 2, 2.1, 2.2, 2.3];   // fins on arriba l'efecte de fora, en radis
+const O_LIB = `precision highp float;
+uniform vec2 R;uniform float T,E,X,G,K;uniform vec3 A,B,C,D;
+#define TAU 6.2831853
+float h1(float n){return fract(sin(n*12.9898)*43758.5453);}
+float h2(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+float h3(vec3 p){p=fract(p*vec3(.1031,.1030,.0973));p+=dot(p,p.yxz+33.33);return fract((p.x+p.y)*p.z);}
+float ns(vec3 x){vec3 i=floor(x),f=fract(x);f=f*f*(3.-2.*f);
+ return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+vec3(1,1,1)),f.x),f.y),f.z);}
+float fbm(vec3 p){float a=.5,s=0.;for(int i=0;i<4;i++){s+=a*ns(p);p=p*2.03+7.1;a*=.5;}return s;}
+float fb2(vec3 p){return ns(p)*.65+ns(p*2.1+3.)*.35;}
+mat2 rt(float a){float c=cos(a),s=sin(a);return mat2(c,-s,s,c);}
+vec3 rb(float h){return .55+.45*cos(TAU*(h+vec3(0.,.33,.67)));}
+float strs(vec2 p,float d){vec2 i=floor(p*d),f=fract(p*d)-.5;float h=h2(i+X);vec2 o=(vec2(h2(i+3.1),h2(i+7.7))-.5)*.6;float r=length(f-o);return step(.62,h)*smoothstep(.16*h,.0,r)*(.6+.4*sin(T*2.+h*40.));}
+float st7(vec2 p,float R1,float R2){float a=atan(p.x,p.y),n=TAU/7.;a=abs(mod(a+n*.5,n)-n*.5);vec2 q=length(p)*vec2(sin(a),cos(a)),u=vec2(0.,R1),v=R2*vec2(sin(n*.5),cos(n*.5)),e=v-u,w=q-u;float s=e.x*w.y-e.y*w.x;return length(w-e*clamp(dot(w,e)/dot(e,e),0.,1.))*sign(s);}
+`;
+const O_SC = {   // vec3 scene(p = pla, n = punt d'entrada, d = raig refractat, L = recorregut dins l'esfera)
+  clay: `vec3 scene(vec2 p,vec3 n,vec3 d,float L){vec3 q=n*2.2+X;q.xz*=rt(.4);float f=fbm(q+fbm(q*1.6)),cr=smoothstep(.05,.0,abs(fbm(n*1.7+X*2.)-.5));vec3 m=normalize(n+.55*(vec3(fb2(n*9.+X),fb2(n*9.+X+9.),0.)-.5));
+ float l=max(0.,dot(m,normalize(vec3(-.5,.65,.65))));return mix(D*2.2,mix(A,B,smoothstep(.35,.75,f)),.35+.65*f)*(.16+1.05*l)*(1.-.55*cr);}`,
+  cat: `vec3 scene(vec2 p,vec3 n,vec3 d,float L){vec3 c=D*.5+A*.12;float N=2.+floor(h1(X)*3.),a=1.;for(int i=0;i<18;i++){float s=(float(i)+.5)/18.;vec3 q=n+d*L*s;q.yz*=rt(.5+X);q.xy*=rt(h1(X+2.)*3.);float l=length(q.xz),g=atan(q.z,q.x)+q.y*(1.6+h1(X+5.));
+ float b=pow(abs(cos(g*N*.5)),16.)*smoothstep(.72,.25,l)*smoothstep(.98,.7,length(q));vec3 k=mix(A,B,.5+.5*sin(g*2.+q.y*5.));k=mix(k,C,smoothstep(.15,.6,l)*.6);c+=a*k*b*.5*(1.2-s*.6);a*=1.-b*.32;}
+ c+=B*.8*smoothstep(.02,.0,abs(length(p-vec2(.3,-.35))-.035));return c;}`,
+  swirl: `vec3 scene(vec2 p,vec3 n,vec3 d,float L){vec3 q=(n+d*L*.25)*1.5;q.xy*=rt(X*3.);vec3 w=vec3(fbm(q+X),fbm(q+X+5.2),fbm(q+X+9.7));float f=fbm(q+3.2*w+T*.03),v=smoothstep(.07,.0,abs(f-.5));
+ vec3 c=mix(D*1.6,A,smoothstep(.25,.6,f));c=mix(c,C,smoothstep(.5,.85,w.x+.15)*.75);c=mix(c,B*1.15,v*.85);return c*(.5+.75*max(0.,dot(n,normalize(vec3(-.45,.6,.65)))));}`,
+  gem: `vec3 pn(float i){float y=1.-(i+.5)/9.,r=sqrt(1.-y*y),a=i*2.39996+X;vec3 v=vec3(cos(a)*r,y,sin(a)*r);v.xy*=rt(.35+X);v.xz*=rt(T*.22);return v;}
+vec4 hit(vec3 o,vec3 d,float e){float a=-9.,b=9.;vec3 u=vec3(0.),v=vec3(0.);for(int i=0;i<18;i++){vec3 m=pn(float(i));float k=.60+.1*h1(float(i)+X),s=dot(d,m),t=(k-dot(o,m))/s;if(s<0.){if(t>a){a=t;u=m;}}else if(t<b){b=t;v=m;}}if(a>b)return vec4(0.,0.,0.,-1.);return e>.5?vec4(v,b):vec4(u,a);}
+float env(vec3 d){return pow(max(0.,dot(d,normalize(vec3(-.5,.7,.5)))),6.)*2.2+pow(max(0.,dot(d,normalize(vec3(.7,.1,.6)))),14.)*1.6+pow(max(0.,dot(d,normalize(vec3(.1,-.8,.4)))),5.)*.8+.02;}
+vec3 scene(vec2 p,vec3 n,vec3 d,float L){vec3 c=D*(.5+.5*n.y)+A*.10*(1.-n.y);vec4 h=hit(n,d,0.);if(h.w<0.)return c+B*strs(p,9.)*.5;vec3 o=n+d*h.w,f=h.xyz,r=refract(d,f,.62);float w=0.;vec3 e=vec3(0.);
+ for(int i=0;i<3;i++){vec4 g=hit(o+r*.01,r,1.);w+=g.w;o+=r*g.w;vec3 t=refract(r,-g.xyz,1.5);if(dot(t,t)>0.)e+=mix(vec3(1.),C,.35)*env(t)*exp(-w*.35)*.75;r=reflect(r,-g.xyz);float y=h1(floor(dot(g.xyz,vec3(7.,13.,5.))*9.));e+=mix(D*.3,mix(A,B,y),y*y)*.70*exp(-w*.4);}
+ float l=max(0.,dot(f,normalize(vec3(-.4,.6,.7))));c=e*mix(A*1.5,vec3(1.),.24)+B*pow(l,18.)*1.5+A*pow(l,3.)*.30;
+#ifdef ICE
+ float q=smoothstep(.48,.62,fbm(o*4.+X));c=mix(c,vec3(.86,.95,1.)*(.35+.6*l),q*.55);c+=vec3(.7,.9,1.)*smoothstep(.03,.0,abs(fbm(n*3.+X)-.5))*.5;
+#endif
+ return c;}`,
+  lava: `vec3 scene(vec2 p,vec3 n,vec3 d,float L){vec3 q=n;q.xz*=rt(T*.12+X);q.xy*=rt(.3);vec3 w=q*2.3+X;w+=.9*vec3(fb2(w*1.4),fb2(w*1.4+4.),fb2(w*1.4+8.));float a=abs(ns(w*1.3)-.5),b=abs(ns(w*2.9+3.)-.5),f=min(a,b*1.5+.03),h=.7+.5*sin(T*1.2+fbm(q*3.)*9.);
+ float l=max(0.,dot(normalize(n+.7*(fbm(q*7.)-.5)),normalize(vec3(-.5,.65,.6))));vec3 c=vec3(.10,.07,.065)*(.3+1.5*l)*(.5+fbm(q*8.));float g=exp(-f*20.);c+=A*1.6*g*h+C*2.*exp(-f*46.)+vec3(1.,.9,.6)*1.5*exp(-f*130.);c+=A*.45*exp(-f*7.);return c;}`,
+  neb: `vec3 scene(vec2 p,vec3 n,vec3 d,float L){vec3 c=D*.35;float a=1.;for(int i=0;i<13;i++){float s=(float(i)+.5)/13.;vec3 q=n+d*L*s;q.xz*=rt(T*.09+X);q.xy*=rt(.5+q.z*.8);float f=fbm(q*2.3+X+vec3(0.,T*.05,0.)),m=smoothstep(.46,.8,f)*smoothstep(1.,.55,length(q));vec3 k=mix(C,A,smoothstep(.45,.62,f));k=mix(k,B,smoothstep(.6,.78,f));c+=a*k*m*.62;a*=1.-m*.35;}
+ c+=vec3(1.)*(strs(p*1.+d.xy*.4,8.)+strs(p*1.3+4.,13.)*.7);c+=B*.25*exp(-dot(p,p)*9.);return c;}`,
+  aurora: `float ridge(float x,float s){return ns(vec3(x*2.2+s,s,0.))*.34+ns(vec3(x*6.+s,s,3.))*.12+ns(vec3(x*17.,s,5.))*.035;}
+vec3 scene(vec2 p,vec3 n,vec3 d,float L){vec2 q=p*(1.05-.25*n.z);vec3 c=mix(D*1.1,D*.2,q.y*.5+.5)+vec3(1.)*strs(q,10.)*smoothstep(-.1,.4,q.y);
+ for(int i=0;i<4;i++){float k=float(i),x=q.x*1.3+k*.37+X;float y=-.12+k*.13+.24*sin(x*2.6+T*.35+k)+.1*sin(x*6.-T*.5),h=q.y-y,v=.55+.45*ns(vec3(x*16.,T*.6,k));c+=mix(A,C,clamp(h*1.5,0.,1.))*step(0.,h)*smoothstep(0.,.05,h)*exp(-h*3.4)*v*(1.05-.16*k);c+=B*.5*exp(-abs(h)*30.)*v;}
+ float r1=-.42+ridge(q.x,X+2.),r2=-.62+ridge(q.x*1.3,X+7.);c=mix(c,A*.10+D*.35,smoothstep(.012,-.012,q.y-r1));c+=B*.30*smoothstep(.03,.0,abs(q.y-r1))*step(q.y,r1);c=mix(c,vec3(.012,.014,.022),smoothstep(.012,-.012,q.y-r2));return c;}`,
+  land: `float ridge(float x,float s){return ns(vec3(x*2.+s,s,0.))*.42+ns(vec3(x*5.5+s,s,3.))*.14+ns(vec3(x*15.,s,5.))*.04;}
+vec3 scene(vec2 p,vec3 n,vec3 d,float L){vec2 q=p*(1.05-.25*n.z);vec2 s=vec2(.12*sin(X),
+#ifdef MOON
+ .32
+#else
+ .02
+#endif
+ );float r=length(q-s);vec3 c;
+#ifdef MOON
+ c=mix(A*.5,D*.4,q.y*.6+.45)+strs(q,11.)*.9;float m=smoothstep(.31,.29,r);c+=B*.55*exp(-r*4.);c=mix(c,vec3(.95,.95,.9)*(.62+.45*fbm(vec3(q*5.,X))),m);
+#else
+ c=mix(A*1.1,C*.28+D*.7,smoothstep(-.25,.85,q.y));c+=C*.8*exp(-abs(q.y+.05)*5.);float a=atan(q.y-s.y,q.x-s.x);c+=B*(.35+.25*sin(a*14.+T*.3)*sin(a*9.-T*.2))*exp(-r*2.6);c=mix(c,vec3(1.,.95,.8)*1.4,smoothstep(.25,.235,r));
+#endif
+ float f=fbm(vec3(q.x*2.4+T*.05,q.y*8.,X));c=mix(c,B*.95,smoothstep(.5,.75,f)*.55*smoothstep(.5,.0,abs(q.y-.12)));
+#ifdef TEMPLE
+ vec2 t=q-vec2(0.,.05);t.y*=1.05;float b=step(abs(t.x),.46)*step(abs(t.y+.28),.05);b=max(b,step(abs(t.x),.40)*step(abs(t.y+.0),.23)*step(.5,fract(t.x*6.6+.25)));b=max(b,step(abs(t.x),.46)*step(abs(t.y-.25),.035));b=max(b,step(.285,t.y)*step(t.y,.285+.19*(1.-abs(t.x)/.48)));vec3 w=mix(D*.4,A*.5+B*.5,clamp(.75-t.x*.8+t.y*.4,0.,1.));
+ c+=B*.6*exp(-length(t*vec2(1.,.8))*3.2);c=mix(c,w,b);
+#endif
+ for(int i=0;i<3;i++){float k=float(i),y=-.36-.17*k+ridge(q.x*(1.+.2*k),X+k*5.);vec3 m=mix(A*.55+D*.4,D*.22,k*.5);c=mix(c,m,smoothstep(.012,-.012,q.y-y));c+=B*.4*(1.-k*.3)*smoothstep(.028,.0,y-q.y)*step(q.y,y);}return c;}`,
+  storm: `float bolt(vec2 q,float s){float y=q.y*3.;float x=q.x+.30*(ns(vec3(y,s,1.))-.5)+.16*(ns(vec3(y*3.,s,2.))-.5)+.06*(ns(vec3(y*9.,s,3.))-.5);return .011/(abs(x)+.004);}
+vec3 scene(vec2 p,vec3 n,vec3 d,float L){float t=T*.9+X,s=floor(t),f=fract(t),fl=exp(-f*4.)*(.7+.3*sin(f*60.));if(G<0.)fl=1.;fl=max(fl,.34);vec3 c=D*.5;float a=1.;for(int i=0;i<9;i++){float k=(float(i)+.5)/9.;vec3 q=n+d*L*k;q.xz*=rt(T*.15);float g=fbm(q*2.6+X+vec3(T*.08,0.,0.)),m=smoothstep(.42,.72,g);c+=a*mix(D*.9,mix(A*.5,B*.75,g),.25+.8*fl*exp(-length(q.xy-vec2(0.,.2))*1.6)+.25*q.y)*m*.5;a*=1.-m*.3;}
+ vec2 q=p;q.x-=.18*sin(s*3.);float b=bolt(q,s)*smoothstep(-.95,-.5,q.y)*smoothstep(.95,.4,q.y);vec2 u=(q-vec2(.0,.05))*rt(.75);b+=.55*bolt(u,s+5.)*step(u.y,0.)*smoothstep(-.7,-.1,u.y);u=(q+vec2(0.,.2))*rt(-.8);b+=.45*bolt(u,s+9.)*step(u.y,0.)*smoothstep(-.6,-.1,u.y);c+=(B+.35)*min(b,2.6)*fl*1.25;return c;}`,
+  ecl: `vec3 scene(vec2 p,vec3 n,vec3 d,float L){float r=length(p),a=atan(p.y,p.x);vec3 c=D*.25+vec3(1.)*strs(p,10.)*.6;float f=.55+.9*fbm(vec3(cos(a)*2.4,sin(a)*2.4,r*1.6-T*.12+X)),e=max(0.,r-.45);c+=(A*1.5*exp(-e*6.)+C*.9*exp(-e*3.))*f+vec3(1.,.95,.85)*exp(-e*28.)*1.3;c*=smoothstep(.435,.452,r);vec2 q=p-.45*vec2(.72,.69);float l=length(q);c+=vec3(1.,.97,.9)*(.022/(l+.008)+.0035/(abs(q.x*.7-q.y*.7)+.01)*exp(-l*7.)+.0035/(abs(q.x*.7+q.y*.7)+.01)*exp(-l*7.))*smoothstep(.40,.47,r+.05);return c;}`,
+  water: `vec3 scene(vec2 p,vec3 n,vec3 d,float L){vec2 q=p*(1.05-.2*n.z);float w=.10+.09*sin(q.x*4.+T*1.1+X)+.045*sin(q.x*9.-T*1.7)+.02*sin(q.x*19.+T*2.3);vec3 c=mix(A*.55,D*.35,clamp(q.y*1.2,0.,1.))+strs(q,11.)*.8;float m=length(q-vec2(.3,.5));c+=B*(smoothstep(.13,.12,m)+.35*exp(-m*5.));
+ float k=0.;for(int i=0;i<3;i++){float j=float(i);float y=w-.0-.17*j+.05*sin(q.x*(5.+j*2.)+T*(.9+.3*j)+j*2.);float h=y-q.y;if(h>0.){float dp=clamp(h*1.1,0.,1.);vec3 u=mix(mix(A,C,.3)*1.15,D*.6,dp*.8+.08*j);vec2 g=q*vec2(4.5,6.)+vec2(T*.2,-T*.15+j);float ca=abs(ns(vec3(g,T*.5+j))-.5);u+=B*.6*exp(-ca*22.)*exp(-h*1.6);c=mix(c,u,.8);c+=mix(B,vec3(1.),.4)*.42*exp(-h*60.);}}
+ for(int i=0;i<7;i++){float j=float(i),t=fract(T*.11*(1.+h1(j))+h1(j+X));vec2 b=vec2((h1(j*3.+X)-.5)*1.1+.04*sin(T*2.+j),-.95+t*.95);float r=.025+.03*h1(j+8.),l=length(q-b);c+=B*(smoothstep(.014,.0,abs(l-r))*.7+smoothstep(.012,.0,length(q-b-vec2(-r,r)*.4)))*step(b.y,w-.1);}return c;}`,
+  flame: `vec3 scene(vec2 p,vec3 n,vec3 d,float L){vec2 q=p;q.y+=.62;vec3 c=D*.3;for(int i=0;i<3;i++){float k=float(i);vec2 u=q*(1.+.18*k);u.x+=.05*k*sin(X+k*9.)*4.*.3;float t=T*(1.+.25*k);float w=(fbm(vec3(u.x*2.6,u.y*2.-t*1.3,X+k*4.))-.5)*(.25+u.y*.9);float x=u.x+w,h=u.y/1.28;float s=.40*sqrt(max(0.,h))*(1.-h)*2.1;float e=(s-abs(x))*step(0.,h);float f=smoothstep(-.02,.22,e);vec3 g=mix(A*.9,C*1.3,smoothstep(.15,.6,f));g=mix(g,vec3(1.,.96,.84)*1.4,smoothstep(.7,1.05,f*(1.25-h*.6)));c=mix(c,g,smoothstep(.0,.35,f)*.75);}
+ c+=A*.55*exp(-length(p+vec2(0.,.25))*2.2);for(int i=0;i<9;i++){float j=float(i),t=fract(T*.28*(1.+.6*h1(j))+h1(j*5.+X));vec2 b=vec2((h1(j+2.)-.5)*.9+.12*sin(t*9.+j),-.5+t*1.4);c+=C*1.6*smoothstep(.022,.0,length(p-b))*(1.-t);}return c;}`,
+  flor: `vec3 scene(vec2 p,vec3 n,vec3 d,float L){vec2 q=p*(1.08-.18*n.z);vec3 c=D*.45+A*.25*exp(-dot(q,q)*2.)+B*strs(q,9.)*.5;for(int i=0;i<5;i++){float k=float(i),s=.92-.17*k,a=atan(q.y,q.x)+k*TAU/14.+T*.04+X,m=TAU/7.;float g=mod(a,m)-m*.5,r=length(q)/s;float w=.62*sin(clamp(r,0.,1.)*3.1)*(1.-.35*r);float e=w-abs(g)*r*1.1;float f=smoothstep(0.,.025/s,e)*step(r,1.);float v=.6+.4*cos(g*26.);vec3 u=mix(mix(C,A,.6)*.45,mix(A*1.15,B,r*r*.8),.15+.85*r)*(.7+.3*v);u=mix(u,B*1.2,smoothstep(.05,.0,e)*.7);u*=.65+.12*k;c=mix(c,u,f);}
+ float r=length(q);c+=C*1.6*exp(-r*15.);for(int i=0;i<9;i++){float a=float(i)*.698+T*.2;c+=(C+.3)*smoothstep(.02,.004,length(q-.12*vec2(cos(a),sin(a))));}return c;}`,
+  com: `vec3 scene(vec2 p,vec3 n,vec3 d,float L){vec3 c=D*.5+A*.22*fbm(vec3(p*2.,X))+vec3(1.)*(strs(p+T*.012,8.)+strs(p*1.2+T*.02,15.)*.7);
+#ifdef MET
+ for(int i=0;i<7;i++){float j=float(i),t=fract(T*.22+h1(j+X));vec2 u=(p-vec2((h1(j*7.)-.3)*1.5,1.15-0.*j))*rt(.62);u.y+=t*2.6;float y=u.y;float b=step(0.,y)*exp(-y*3.4)*smoothstep(.022*(1.-y*.6)+.004,.0,abs(u.x))*smoothstep(0.,.15,t);c+=mix(B,C,clamp(y,0.,1.))*b*1.6+vec3(1.)*.012/(length(u)+.012)*smoothstep(0.,.15,t);}
+#else
+ vec2 u=(p-vec2(-.24+.03*sin(T*.6),-.22))*rt(.86);float y=u.y,w=.035+.23*max(0.,y);float f=fbm(vec3(u.x*7./(.4+y),y*2.6-T*.7,X));float t=step(0.,y)*exp(-y*1.25)*smoothstep(w,.0,abs(u.x));c+=mix(B*1.3,C,clamp(y*1.1,0.,1.))*t*(.35+1.4*f);float w2=u.x-.22*y*y*2.;c+=A*.9*step(0.,y)*exp(-y*1.5)*smoothstep(.05+.1*y,0.,abs(w2-.12*y));float l=length(u);c+=B*.05/(l*l*9.+.03)+vec3(1.)*smoothstep(.09,.05,l)*1.5;
+#endif
+ return c;}`,
+  plan: `vec3 scene(vec2 p,vec3 n,vec3 d,float L){vec3 c=D*.4+C*.16*fbm(vec3(p*2.4,X))+vec3(1.)*(strs(p,9.)+strs(p*1.2+5.,15.)*.6);vec2 q=p*rt(-.42+.1*sin(X));float s=.40,r=length(q);vec2 e=vec2(q.x,q.y/.24);float g=length(e),b=.5+.5*ns(vec3(g*30.,1.,X)),rg=smoothstep(.50,.53,g)*smoothstep(.90,.86,g)*(b*.9+.1)*(1.-.85*smoothstep(.03,.0,abs(g-.71)));vec3 k=mix(C,B,b)*1.05;
+ float bk=step(0.,q.y);if(bk>.5||r>s)c=mix(c,k,rg*bk);if(r<s){vec3 m=vec3(q,sqrt(s*s-r*r))/s;vec3 u=m;u.xz*=rt(T*.25);float f=fbm(vec3(u.x*1.4,m.y*6.+.9*fbm(u*2.6+X),u.z*1.4));float l=max(0.,dot(m,normalize(vec3(-.6,.5,.62))));vec3 w=mix(A,B,smoothstep(.3,.65,f));w=mix(w,C*.8,smoothstep(.55,.75,fbm(u*vec3(2.,9.,2.)+4.))*.6);w*=.05+1.25*l;w+=B*pow(1.-m.z,3.)*.7*l;w*=1.-.6*smoothstep(.05,.0,abs(q.y-.05))*step(0.,q.y);c=mix(c,w,smoothstep(s,s-.012,r));}
+ if(bk<.5)c=mix(c,k,rg);c+=A*.25*exp(-max(0.,r-s)*9.)*step(s,r);vec2 mo=q-vec2(.62*cos(T*.4),.30*sin(T*.4)+.2);float z=length(mo);c=mix(c,B*(.3+1.*clamp(.5-mo.x*9.+mo.y*6.,0.,1.)),smoothstep(.07,.06,z));return c;}`,
+  star: `vec3 scene(vec2 p,vec3 n,vec3 d,float L){vec2 q=p*(1.05-.2*n.z);float r=length(q),a=atan(q.x,q.y);vec3 c=D*.5+A*.3*exp(-r*2.)+vec3(1.)*strs(q,10.)*.7;float ry=pow(.5+.5*cos(a*7.),10.)*.9+.4*pow(.5+.5*cos(a*21.+T*.6),6.);c+=mix(A,C,r)*ry*exp(-r*1.7)*.95;c+=A*.35*smoothstep(.45,.75,fbm(vec3(q*2.4,T*.1+X)));
+ c+=B*.5*smoothstep(.012,.0,abs(r-.80))+C*.5*smoothstep(.010,.0,abs(r-.74))*step(.3,fract(a*7./TAU*3.+T*.1));vec2 u=q*rt(.12*sin(T*.4));float s=st7(u,.66,.27);float h=mod(atan(u.x,u.y)*7./TAU,1.);vec3 w=mix(A*.85,B*1.15,h>.5?1.:.38)*(1.15-r*.4);c=mix(c,w,smoothstep(.008,-.008,s));c+=B*.55*exp(-abs(s)*26.);float s2=st7(u*rt(TAU/14.),.36,.17);c=mix(c,mix(C,vec3(1.),h>.5?.15:.6),smoothstep(.008,-.008,s2)*.85);c+=vec3(1.)*.05/(r*r*16.+.05);return c;}`,
+  gal: `vec3 scene(vec2 p,vec3 n,vec3 d,float L){vec2 q=p*rt(.45+.2*sin(X));vec3 c=D*.35+vec3(1.)*(strs(p,10.)+strs(p*1.2+5.,17.)*.7);vec2 u=vec2(q.x,q.y/.50);float r=length(u),a=atan(u.y,u.x),s=a*2.-log(r+.04)*4.6+T*.35;float f=fbm(vec3(u*rt(T*.09-log(r+.05)*1.4)*4.,X)),m=pow(.5+.5*cos(s),2.2)*exp(-r*1.9)*(.35+1.5*f);c+=mix(B,A,smoothstep(.05,.5,r))*m*2.3;c+=C*pow(.5+.5*cos(s-.7),7.)*exp(-r*2.3)*1.1*smoothstep(.4,.65,f);c+=A*.35*exp(-r*2.4);c+=vec3(1.)*strs(u*1.5*rt(T*.09),13.)*exp(-r*1.2)*1.1;c*=1.-.35*smoothstep(.45,.7,fbm(vec3(u*6.,X+3.)))*smoothstep(.1,.4,r)*smoothstep(1.,.5,r);c+=(B*.5+vec3(.6,.55,.45))*exp(-dot(vec2(q.x,q.y*1.5),vec2(q.x,q.y*1.5))*38.)*1.7;return c;}`,
+  hole: `vec3 dsk(float r,float a){float f=fbm(vec3(cos(a+T*.9/(r+.15))*r*5.,sin(a+T*.9/(r+.15))*r*5.,r*9.+X));float m=smoothstep(.36,.42,r)*smoothstep(1.02,.5,r);return mix(A*1.1,mix(C,vec3(1.,.95,.85),.55)*1.7,smoothstep(.75,.38,r))*m*(.3+1.5*f);}
+vec3 scene(vec2 p,vec3 n,vec3 d,float L){vec2 q=p*rt(-.3);float r=length(q);vec2 b=q*(1.-.11/(r*r+.02));vec3 c=D*.25+vec3(1.)*(strs(b,8.)+strs(b*1.3+4.,14.)*.7)*smoothstep(.28,.4,r);
+ float up=length(vec2(q.x*1.,q.y));c+=dsk(up*1.18+.02,atan(q.y,q.x))*.62*smoothstep(-.12,.2,abs(q.y))*exp(-max(0.,up-.34)*7.);c*=smoothstep(.27,.292,r);c+=vec3(1.,.93,.82)*1.5*smoothstep(.016,.0,abs(r-.30));c+=A*.5*exp(-abs(r-.30)*13.)*step(.28,r);vec2 e=vec2(q.x,q.y/.17);float g=length(e);float dp=1.-.45*q.x;c=mix(c,dsk(g,atan(e.y,e.x))*dp,step(q.y,0.)*smoothstep(.36,.42,g)*smoothstep(1.02,.8,g)*.93)+step(0.,q.y)*step(.3,r)*dsk(g,atan(e.y,e.x))*dp;
+#ifdef JET
+ float j=exp(-abs(q.x)*(26.-14.*abs(q.y)))*smoothstep(.16,.34,abs(q.y))*(.6+.7*fbm(vec3(q.x*9.,abs(q.y)*5.-T*2.2,X)));c+=(mix(vec3(1.),A,.45))*j*1.7;
+#endif
+ return c;}`,
+  puls: `vec3 scene(vec2 p,vec3 n,vec3 d,float L){float r=length(p);vec3 c=D*.35+A*.3*fbm(vec3(p*2.6,X+T*.1))*exp(-r)+vec3(1.)*(strs(p,9.)+strs(p*1.2+5.,15.)*.6);vec2 q=p*rt(.55+.22*sin(T*1.3));float w=abs(q.x)/(.018+abs(q.y)*.19);c+=mix(vec3(1.),A,smoothstep(0.,.7,abs(q.y)))*exp(-w*w*1.3)*(1.25-.7*abs(q.y))*(.8+.25*sin(T*8.-abs(q.y)*16.));
+ for(int i=0;i<4;i++){float k=float(i);vec2 e=vec2(abs(q.x)-(.16+.115*k),q.y/(1.15+.12*k));float z=abs(length(e)-(.16+.115*k));c+=mix(C,A,k*.3)*.012/(z+.012)*(.8-.12*k);}float t=fract(T*.5);c+=B*.6*smoothstep(.03,.0,abs(r-t))*(1.-t);c+=vec3(1.)*.03/(r*r*5.+.012)*.55+vec3(1.)*smoothstep(.11,.09,r);return c;}`,
+  nova: `vec3 scene(vec2 p,vec3 n,vec3 d,float L){float r=length(p),a=atan(p.y,p.x);vec3 c=D*.3+vec3(1.)*strs(p,10.)*.7,u=vec3(p/(r+.001),0.);float t=T*.12;for(int i=0;i<3;i++){float k=float(i);float w=fbm(vec3(u.xy*(2.+k),r*1.8-t*2.+k*3.+X)),e=.38+.21*k+.26*(w-.5)+.02*sin(T*.9+k);float s=exp(-abs(r-e)*(17.-3.*k));float f=pow(fbm(vec3(u.xy*(7.+4.*k),r*3.-t*3.+k)),2.)*4.;c+=mix(mix(vec3(1.,.95,.85),A,.45+.3*k),C,k*.42)*s*f*.62;}
+ float fl=pow(fbm(vec3(u.xy*9.,X-T*.15)),3.)*6.;c+=A*fl*.55*exp(-r*2.7);c+=A*.4*exp(-r*2.6);c+=vec3(1.,.97,.9)*(.045/(r*r*7.+.02));c+=vec3(1.)*(.006/(abs(p.x)+.012)*exp(-abs(p.y)*3.6)+.006/(abs(p.y)+.012)*exp(-abs(p.x)*3.6));return c;}`,
+  frac: `vec3 scene(vec2 p,vec3 n,vec3 d,float L){vec3 c=D*.6+A*.18*exp(-dot(p,p)*2.)+vec3(1.)*strs(p,12.)*.4;float N=5.+floor(h1(X+1.)*4.);for(int k=0;k<3;k++){float j=float(k);vec2 q=p*(1.12-.16*j-.14*n.z)*rt(T*.07*(j-1.)+j*.5);float r=length(q),a=atan(q.y,q.x),m=TAU/N;a=abs(mod(a,m)-m*.5);q=r*vec2(cos(a),sin(a));float w=1.,e=9.,o=9.;for(int i=0;i<3;i++){q=abs(q)-vec2(.37+.06*sin(X*3.),.20+.05*sin(X*5.+j));q*=rt(.62+.35*sin(X*2.+j)+.12*sin(T*.35+j));q*=1.42;w*=1.42;e=min(e,abs(q.x)/w);o=min(o,length(q)/w);}
+ vec3 h=mix(mix(B,A,smoothstep(.05,.5,r)),C,smoothstep(.35,.9,r+.15*j));c=mix(c,h*h*.5*smoothstep(.30,.0,o),.40);c+=h*(.0035/(e+.0035)*1.2+.10*exp(-e*28.))*(1.05-.3*j)+B*.00035/(o*o+.0006);}return c+(B+.4)*.035/(dot(p,p)*9.+.04);}`,
+  tree: `float sg(vec2 p,vec2 b,float w){float h=clamp(dot(p,b)/dot(b,b),0.,1.);return length(p-b*h)-w*(1.-.35*h);}
+vec3 scene(vec2 p,vec3 n,vec3 d,float L){vec2 q=p*(1.05-.2*n.z);vec3 c=mix(A*.35,D*.4,clamp(length(q-vec2(0.,.2))*1.3,0.,1.))+B*.45*exp(-length(q-vec2(0.,.22))*2.6)+vec3(1.)*strs(q,10.)*.6;vec2 u=q+vec2(0.,.62);float m=9.,lf=0.,w=.075,l=.44;for(int i=0;i<8;i++){m=min(m,sg(u,vec2(0.,l),w));if(i>2)lf+=exp(-length(u-vec2(0.,l))*(30.+float(i)*7.));u.y-=l;u.x=abs(u.x);u*=rt(.50+.05*sin(T*.7+float(i))+.05*h1(X+float(i)));l*=.74;w*=.66;}
+ vec2 g=q+vec2(0.,.62);g.y=-g.y;float l2=.2,w2=.055;for(int i=0;i<5;i++){m=min(m,sg(g,vec2(0.,l2),w2));g.y-=l2;g.x=abs(g.x);g*=rt(.72);l2*=.78;w2*=.68;}c=mix(c,mix(D*.5,C*.9,.35+.5*q.y),smoothstep(.008,-.008,m));c+=C*.6*exp(-max(m,0.)*24.);c+=mix(A,B,.5)*min(lf,2.)*1.1;c+=B*.5*smoothstep(.010,.0,abs(length(q)-.84));
+ for(int i=0;i<8;i++){float j=float(i),t=fract(T*.09+h1(j+X));vec2 b=vec2((h1(j*3.)-.5)*1.3+.08*sin(T+j),.7-t*1.4);c+=B*1.3*smoothstep(.024,.0,length(q-b))*sin(t*3.14);}return c;}`,
+  eye: `vec3 scene(vec2 p,vec3 n,vec3 d,float L){vec2 g=.09*vec2(sin(T*.5+X)+.4*sin(T*1.3),.5*sin(T*.37));vec2 q=p*(1.02-.24*n.z)-g;float r=length(q),a=atan(q.y,q.x);float s=.62;vec3 v=n*6.+X;vec2 h=p*vec2(5.,5.5);h.x+=.5*mod(floor(h.y),2.);vec2 f=fract(h)-.5;float sc=length(f*vec2(1.,1.1)+vec2(0.,.12));vec3 c=mix(D*1.3+A*.12,D*.25,smoothstep(.2,.55,sc))*(.5+.9*n.y*.5+.4);c+=A*.22*smoothstep(.1,.0,abs(sc-.45))*(.5+.5*n.y);
+ float fb=fbm(vec3(cos(a)*5.,sin(a)*5.,r*3.2+X)),fi=pow(abs(sin(a*26.+fb*9.)),.7);vec3 i=mix(C*1.25,A,smoothstep(.12,.55,r));i=mix(i*.45,i*1.5,fi*.6+fb*.6);i=mix(i,B*1.3,smoothstep(.09,.0,abs(r-.27-.05*fb))*.7);i*=smoothstep(s+.03,s-.16,r)*1.05+.05;c=mix(c,i,smoothstep(s,s-.02,r));c*=1.-.8*smoothstep(.05,.0,abs(r-s));c+=A*.55*exp(-max(0.,r-s)*9.)*step(s,r)*.7;
+ float o=.085+.03*sin(T*.9);float e=abs(q.x)/max(.001,o*sqrt(max(0.,1.-pow(abs(q.y)/.50,2.))));float u=smoothstep(1.12,.92,e)*step(abs(q.y),.5);c=mix(c,vec3(.01),u);c+=C*.8*smoothstep(.35,.0,abs(e-1.15))*step(abs(q.y),.47);return c;}`,
+  orig: `vec3 scene(vec2 p,vec3 n,vec3 d,float L){float r=length(p),a=atan(p.y,p.x);vec3 c=D*.25;for(int i=0;i<13;i++){float s=(float(i)+.5)/13.;vec3 q=n+d*L*s;float l=length(q);q.xz*=rt(T*.13);q.xy*=rt(T*.05+l*2.);float f=fbm(q*2.8-vec3(0.,0.,T*.15)),m=smoothstep(.45,.75,f)*smoothstep(1.,.5,l);c+=mix(mix(vec3(1.,.95,.8),A,smoothstep(.0,.5,l)),C,smoothstep(.45,.95,l))*m*.30;}
+ for(int k=0;k<3;k++){float j=float(k);vec2 q=p*rt(j*1.047+T*.12*(j-1.));q.y/=.34;float z=abs(length(q)-.74);c+=mix(B,C,j*.4)*.010/(z+.008);vec2 e=.74*vec2(cos(T*1.1+j*2.),sin(T*1.1+j*2.));c+=vec3(1.)*.010/(length((q-e)*vec2(1.,.34))+.006);}c+=vec3(1.,.97,.88)*(.05/(r*r*8.+.03))+B*pow(.5+.5*cos(a*7.+T*.3),8.)*exp(-r*2.7)*.8;c+=vec3(1.)*strs(p,11.)*.8;return c;}`,
+  tot: `vec3 scene(vec2 p,vec3 n,vec3 d,float L){float r=length(p),a=atan(p.y,p.x);vec3 c=vec3(.01,.008,.03);for(int i=0;i<9;i++){float s=(float(i)+.5)/9.;vec3 q=n+d*L*s;float l=length(q);q.xz*=rt(T*.12);q.xy*=rt(l*2.6-T*.16);float f=fbm(q*2.5+1.),m=smoothstep(.45,.74,f)*smoothstep(1.,.6,l);c+=rb(l*.8+q.z*.25+T*.05)*m*.70;}
+ vec2 u=vec2(p.x,p.y/.42)*rt(.0);u=p*rt(.4);u.y/=.40;float g=length(u),sp=atan(u.y,u.x)*2.-log(g+.04)*4.4+T*.5;c+=mix(vec3(1.),rb(g+T*.08),.55)*pow(.5+.5*cos(sp),3.)*exp(-g*2.)*1.0;vec2 w=p*rt(T*.10);float s7=st7(w,.60,.235);c+=mix(vec3(1.),rb(a/TAU+T*.07),.45)*(1.1*smoothstep(.014,.0,abs(s7))+.28*exp(-abs(s7)*20.));float s8=st7(w*rt(TAU/14.),.60,.235);c+=rb(a/TAU-T*.07+.5)*(.6*smoothstep(.012,.0,abs(s8)));c+=vec3(1.)*(smoothstep(.010,.0,abs(r-.64))*.7+smoothstep(.008,.0,abs(r-.86))*.45*step(.25,fract(a*14./TAU+T*.12)));
+ c+=vec3(1.)*(.05/(r*r*7.+.022))+vec3(1.)*(strs(p,11.)+strs(p*1.3+3.,17.));c+=vec3(1.)*pow(.5+.5*cos(a*7.-T*.35),14.)*exp(-r*2.)*.7;return c;}`,
+  shell: `vec3 scene(vec2 p,vec3 n,vec3 d,float L){vec3 q=n;q.xz*=rt(T*.28);q.xy*=rt(.3);vec3 g=q*2.5+X,b=floor(g),f=fract(g);float f1=9.,f2=9.;vec3 id=b;for(int i=-1;i<=1;i++)for(int j=-1;j<=1;j++)for(int k=-1;k<=1;k++){vec3 o=vec3(float(i),float(j),float(k)),c=b+o;vec3 h=o+vec3(h3(c),h3(c+17.),h3(c+41.))-f;float e=dot(h,h);if(e<f1){f2=f1;f1=e;id=c;}else if(e<f2)f2=e;}
+ float e=sqrt(f2)-sqrt(f1)+.05*(fb2(q*11.)-.5),h=h3(id+3.),o=smoothstep(.0,.35,K*1.45-.45*fb2(q*2.+3.)-.12);vec3 m=normalize(n+.5*(h-.5)*vec3(h3(id)-.5,h3(id+1.)-.5,0.)+.12*(fb2(q*9.)-.5));float l=max(0.,dot(m,normalize(vec3(-.5,.65,.6))));
+ vec3 c=vec3(.055,.05,.06)*(.5+h)+vec3(.30,.29,.33)*pow(l,3.)*(.5+.5*h)+vec3(.8)*pow(l,40.)*.6;float w=.015+.10*K*K;c+=o*(A*1.5*exp(-max(0.,e-w)*17.)*(.4+K)+mix(A,vec3(1.),.75)*2.2*smoothstep(w+.03,w*.3,e));c+=A*.6*pow(1.-n.z,2.5)*(.35+K);return c;}`
+};
+const O_DEF = { ice: ['gem', 'ICE'], moon: ['land', 'MOON'], temp: ['land', 'TEMPLE'], met: ['com', 'MET'], quas: ['hole', 'JET'] };
+// Vidre, vora, llum i tot el que hi ha al voltant: aura (3+), òrbites (4+), raigs i cristalls (6+), corona (7+), estrella de set puntes (9)
+const O_MAIN = `
+float orb1(vec2 p,float a,float t,float R1,float px,out float fr,out float an){vec2 q=p*rt(a);q.y/=t;fr=step(q.y,0.);an=atan(q.y,q.x);float l=length(q)-R1;float g=length(vec2(q.x,q.y/t))/(length(q)+.001);return abs(l)/max(g,.3);}
+void main(){vec2 p=(gl_FragCoord.xy-.5*R)/(.5*R.y)*E;float px=2.*E/R.y,r=length(p),a=atan(p.y,p.x);vec3 c=vec3(0.),f=vec3(0.);float g=abs(G),o=max(0.,r-1.),fd=smoothstep(E,E*.72,r);
+ vec3 W=g>8.5?rb(a/TAU+T*.08):A;
+ if(g>2.5&&r>.9){c+=mix(W,C,.35)*(.28+.05*g)*exp(-o*(7.5-.45*g));c+=B*.55*exp(-o*26.);}
+#ifdef SHELL
+ c+=A*K*K*1.6*pow(fbm(vec3(cos(a)*4.,sin(a)*4.,T*.7)),3.)*7.*exp(-o*2.6);
+#else
+ if(g>5.5){float s=pow(.5+.5*cos(a*7.+T*.15),5.)+.55*pow(.5+.5*cos(a*7.+3.14+T*.15),14.)+.4*pow(ns(vec3(cos(a)*6.,sin(a)*6.,T*.4)),3.);c+=W*s*.62*exp(-o*2.4);}
+ if(g>6.5){float s=fbm(vec3(cos(a)*3.,sin(a)*3.,o*2.2-T*.55));c+=mix(W,C,.5)*pow(s,2.)*4.2*exp(-o*(g>7.5?3.6:5.));}
+ if(g>7.5){float t=fract(T*.28);c+=B*.7*smoothstep(.022,.0,abs(r-1.-t*1.1))*(1.-t)*(1.-t);}
+ if(g>8.5){float s=st7(p*rt(-T*.1),1.98,1.22);c+=W*(smoothstep(px*2.,0.,abs(s))*.9+.16*exp(-abs(s)*11.));c+=vec3(1.)*smoothstep(px*1.5,0.,abs(r-1.98))*.4;}
+ if(g>3.5){for(int i=0;i<3;i++){float k=float(i);if(k>g-3.6&&k>0.)break;float fr,an;float w=orb1(p,-.42+k*1.15+X,.24+.06*k,1.36+.17*k,px,fr,an);float u=fract(an/TAU+T*(.10+.03*k)+k*.3),tl=pow(u,3.);vec3 z=mix(C,B,tl)*(.22+1.25*tl)*smoothstep(max(.012,px*.9)+px,.0,w)+C*.20*(.3+tl)*exp(-w*30.);float dt=an-(1.-fract(T*(.10+.03*k)+k*.3))*TAU;f+=z*fr;c+=z*(1.-fr);}}
+ if(g>5.5){for(int i=0;i<12;i++){float k=float(i),N=g>8.5?12.:g>7.5?10.:g>6.5?8.:5.;if(k>=N)break;float b=k*TAU/N+T*.32,z=sin(b);vec2 h=vec2(cos(b)*1.62,z*.46+.06*sin(T*1.3+k*2.))*rt(.20)-p;h*=rt(.35*sin(T*.5+k));float s=(.052+.028*h1(k+X))*(1.-.35*z);float e=abs(h.x)*2.1+abs(h.y)*.72-s;vec3 u=(h.x>0.?mix(W,vec3(1.),.62):mix(W,D,.35))*(h.y>0.?.8:1.2);u=u*smoothstep(px,-px,e)*1.15+W*.22*exp(-max(e,0.)*24.);if(z<0.)f+=u;else c+=u*.7;}}
+#endif
+ c*=fd;f*=fd;float ga=clamp(max(c.r,max(c.g,c.b)),0.,1.),al=ga;
+ if(r<1.){float z=sqrt(1.-r*r);vec3 n=vec3(p,z),d=refract(vec3(0.,0.,-1.),n,.74);float L=-2.*dot(n,d);vec3 s=scene(p,n,d,L);s=max(s,0.);
+#ifndef SHELL
+  s=1.-exp(-s*1.45);s=max(vec3(0.),mix(vec3(dot(s,vec3(.3,.55,.15))),s,1.32));
+#endif
+  float fr=pow(1.-z,3.);
+#ifdef CLAY
+  s+=vec3(1.)*.05*pow(max(0.,dot(n,normalize(vec3(-.45,.6,.66)))),9.);s*=.45+.55*smoothstep(0.,.5,z);
+#else
+  s*=.34+.66*smoothstep(0.,.62,z);
+  vec3 rm=mix(B,C,.5+.5*n.y);if(g>6.5)rm=mix(rm,rb(a/TAU*2.+z+T*.05),g>8.5?.9:.5);
+  s+=rm*fr*(.55+.07*g)*(.55+.45*dot(n.xy,normalize(vec2(.6,-.7)))+.3);
+  float cu=smoothstep(.5,1.,dot(p,normalize(vec2(.55,-.75))))*smoothstep(.98,.80,r)*smoothstep(.6,.8,r);s+=mix(C,vec3(1.),.35)*cu*.42;
+  vec2 h=(p-vec2(-.40,.52))*rt(-.68);h.y+=h.x*h.x*.55;float sp=smoothstep(.0,.10,.30-abs(h.x))*smoothstep(.0,.07,.10-abs(h.y));s+=vec3(1.)*sp*(.42+.35*smoothstep(-.1,.1,h.y))*(g<1.5?.75:1.);s+=vec3(1.)*.9*smoothstep(.052,.022,length(p-vec2(-.66,.17)));
+  s+=vec3(1.)*.22*smoothstep(.02,.0,abs(r-.965))*smoothstep(-.1,.9,dot(p,normalize(vec2(-.6,.8))));
+  if(g>2.5){float sw=dot(p,normalize(vec2(.8,-.5)))-(fract(T*.17)*5.-2.5);s+=vec3(1.)*.13*exp(-sw*sw*26.);}
+#endif
+  float m=smoothstep(1.,1.-px*1.6,r);c=mix(c,s,m);al=mix(ga,1.,m);}
+ c+=f;al=max(al,clamp(max(f.r,max(f.g,f.b)),0.,1.));gl_FragColor=vec4(min(c,vec3(1.)),al);}`;
+// Cel de la cinemàtica: remolí de nebulosa amb raigs. K = intensitat, G = 1 si és de tots els colors, X = avanç del remolí
+const O_SKY = `void main(){vec2 p=(gl_FragCoord.xy-.5*R)/R.x;p.y-=E;float r=length(p)+.001,a=atan(p.y,p.x);vec2 q=p*rt(X*.55-.42/(r+.22));float l=log(r+.06);
+ vec3 u=vec3(q*2.6/(r*1.4+.45),l*1.3-X*1.4);float f=fbm(u+1.3*fb2(u*1.3+T*.05)),h=fb2(vec3(q*5./(r+.5),l*2.-X*2.+5.));vec3 c1=G>.5?rb(a/TAU+r*.35-T*.07):A,c2=G>.5?rb(a/TAU+.35-T*.05):C;
+ vec3 c=mix(vec3(.010,.010,.022),c1*.62,smoothstep(.42,.86,f)*K);c+=c2*.34*smoothstep(.55,.9,h*f*1.75)*K;float ry=pow(ns(vec3(cos(a)*5.,sin(a)*5.,T*.22)),3.)*1.4;c+=c1*ry*K*.5*exp(-r*1.5);c+=c1*.34*K*exp(-r*3.4)+mix(c1,vec3(1.),.4)*.4*K*K*exp(-r*r*26.);c*=1.-.55*smoothstep(.45,1.25,r);
+ c+=(h2(gl_FragCoord.xy+fract(T)*61.)-.5)*.014;gl_FragColor=vec4(max(c,0.),1.);}`;
+const O_MAX = 880;
+let oGL = null;   // { gl, cv, pr } · false = no hi ha WebGL
+function oInit() {
+  if (oGL !== null) return oGL;
+  try {
+    const cv = document.createElement('canvas'); cv.width = cv.height = O_MAX;
+    const gl = cv.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, failIfMajorPerformanceCaveat: true });
+    if (!gl || !gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER, gl.HIGH_FLOAT).precision) return oGL = false;
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0); gl.enable(gl.SCISSOR_TEST);
+    cv.addEventListener('webglcontextlost', () => { oGL = null; });   // el mòbil l'ha tancat: se'n farà un de nou quan calgui
+    return oGL = { gl, cv, pr: {}, par: gl.getExtension('KHR_parallel_shader_compile') };
+  } catch { return oGL = false; }
+}
+// Els programes es preparen en segon pla (si el mòbil en sap): oProg torna undefined mentre no està a punt; amb wait, s'espera
+function oProg(sc, wait) {
+  const { gl, pr, par } = oGL; let o = pr[sc]; if (o === null || o && o.u) return o;
+  if (!o) {
+    const [b, d] = O_DEF[sc] || [sc, sc === 'shell' ? 'SHELL' : sc === 'clay' ? 'CLAY' : ''], src = sc === 'sky' ? O_LIB + O_SKY : O_LIB + (d ? `#define ${d}\n` : '') + O_SC[b] + O_MAIN;
+    const p = gl.createProgram(), sh = (t, s) => { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); gl.attachShader(p, x); return x; };
+    sh(gl.VERTEX_SHADER, 'attribute vec2 v;void main(){gl_Position=vec4(v,0.,1.);}'); const fs = sh(gl.FRAGMENT_SHADER, src); gl.bindAttribLocation(p, 0, 'v'); gl.linkProgram(p); o = pr[sc] = { p, fs };
+  }
+  if (!wait && par && !gl.getProgramParameter(o.p, par.COMPLETION_STATUS_KHR)) return undefined;
+  if (!gl.getProgramParameter(o.p, gl.LINK_STATUS)) { if (!gl.isContextLost()) console.warn('Esfera', sc, gl.getShaderInfoLog(o.fs)); return pr[sc] = null; }
+  const u = {}; 'R,T,E,X,G,K,A,B,C,D'.split(',').forEach(k => { u[k] = gl.getUniformLocation(o.p, k); }); o.u = u; return o;
+}
+const oWarm = l => { if (oInit()) l.forEach(s => oProg(s)); };
+// Pinta una escena al racó del llenç compartit; després es copia on toqui amb drawImage
+function oDraw(sc, w, h, v, wait) {
+  if (!oInit()) return null; const { gl, cv } = oGL, P = oProg(sc, wait); if (!P || gl.isContextLost()) return P === undefined ? undefined : null;
+  gl.viewport(0, 0, w, h); gl.scissor(0, 0, w, h); gl.useProgram(P.p); const u = P.u;
+  gl.uniform2f(u.R, w, h); ['T', 'E', 'X', 'G', 'K'].forEach(k => gl.uniform1f(u[k], v[k] || 0)); ['A', 'B', 'C', 'D'].forEach(k => v[k] && gl.uniform3fv(u[k], v[k]));
+  gl.drawArrays(gl.TRIANGLES, 0, 3); return cv;
+}
+function oPaint(ctx, i, px, t, wait) {
+  const c = oCol(i), T = gTi(i), cv = oDraw(ORB_L[i][0], px, px, { T: t, E: O_EXT[T], X: (i * 1.618) % 6.28, G: T, A: c[0], B: c[1], C: c[2], D: c[3] }, wait); if (!cv) return cv;
+  ctx.clearRect(0, 0, px, px); ctx.drawImage(cv, 0, O_MAX - px, px, px, 0, 0, px, px); return true;
+}
+// Imatges fixes ja pintades (una per esfera i mida)
+const oStills = new Map();
+function oStill(i, px) {
+  const k = i + '|' + px; let c = oStills.get(k); if (c) return c;
+  c = document.createElement('canvas'); c.width = c.height = px; const ok = oPaint(c.getContext('2d'), i, px, 4 + i * .37); if (!ok) return ok;
+  if (oStills.size > 240) oStills.delete(oStills.keys().next().value); oStills.set(k, c); return c;
+}
+const oDpr = () => Math.min(2, Math.max(1, devicePixelRatio || 1));
+let oQ = 0;
+function orbSoon() { if (!oQ) oQ = requestAnimationFrame(oFill); }
+const oWait = () => { if (!oQ) oQ = setTimeout(oFill, 60); };
+// Pinta les que falten, les visibles primer; si n'hi ha moltes, a trossos perquè no s'encalli
+function oFill() {
+  oQ = 0; let pend = 0; const t0 = performance.now(), l = [...document.querySelectorAll('canvas.oc:not([data-ok])')]; if (!l.length) return;
+  const H = innerHeight, near = c => { const r = c.getBoundingClientRect(); return r.width && r.bottom > -200 && r.top < H + 200 ? 0 : 1; };
+  for (const c of l.length > 14 ? l.map(c => [near(c), c]).sort((a, b) => a[0] - b[0]).map(x => x[1]) : l) {
+    if (performance.now() - t0 > 12) return void orbSoon();
+    const i = +c.dataset.i, px = c.width, s = oStill(i, px); if (s === undefined) { pend = 1; continue; } c.dataset.ok = 1;
+    if (s) c.getContext('2d').drawImage(s, 0, 0); else { const o = c.closest('.orb'); if (o) o.outerHTML = orbCss(i, parseFloat(o.dataset.z), o.dataset.m); }
+  }
+  if (pend) oWait();
+}
+// Una esfera. mode 'live' = animada (només si és gran: la de la revelació); 'still' = fixa; 'locked' = silueta d'una que encara no tens.
+function orbHtml(i, size = 64, mode = 'still') {
+  if (mode === 'locked' || !oInit()) return orbCss(i, size, mode);
+  const t = gTi(i), big = mode === 'live' && size >= 100, e = O_EXT[t], px = Math.min(O_MAX, Math.round(size * e * oDpr() / 4) * 4);
+  if (!big) orbSoon();
+  return `<span class="orb gl t${t}" style="--s:${size}px;--e:${e}" data-z="${size}" data-m="${mode}" aria-hidden="true"><canvas class="${big ? 'ol' : 'oc'}" data-i="${i}" width="${px}" height="${px}"></canvas></span>`;
+}
 const ORB_GLYPHS ='✦✧✶❖◈◆☽✷△✺✵◇✹⬡✸▽◉';   // símbol gravat dins de les esferes (a partir de "rar")
 // Una esfera: color propi (tonalitat segons el número) i capes d'efectes que s'acumulen amb la raresa.
 // mode 'live' = animada; 'still' = fixa (llistes). 'locked' = silueta d'una esfera que encara no tens.
-function orbHtml(i, size = 64, mode = 'still') {
+function orbCss(i, size = 64, mode = 'still') {   // sense WebGL
   if (mode === 'locked') return `<span class="orb locked" style="--s:${size}px" aria-hidden="true"><i class="sph"></i></span>`;
   const t = gTi(i), h1 = (i * 47 + t * 23) % 360, h2 = (h1 + 35 + (i % 5) * 28) % 360, pat = i % 4;
   const sat = [30, 52, 68, 78, 86, 92, 94, 96, 100, 100][t];
@@ -2786,12 +3315,13 @@ function gHistHtml() {
   }).join('')}</div>`;
 }
 function viewGacha() {
+  setTimeout(() => oWarm(['sky', 'shell']), 1200);   // la cinemàtica, a punt abans de tirar
   const n = gOwned(), dev = gDev(), pct = Math.round(n / GORBS.length * 100);
   return `<div class="card gacha">
     <i class="gglow" aria-hidden="true"></i>
     <div class="cardhead"><h2>Gacha d'esferes</h2><span class="gkan" aria-hidden="true">${ic('star')}</span></div>
     <div class="gside">
-      <div class="gcover"><img src="art/gacha.png" alt="" loading="lazy"></div>
+      <div class="gcover"><img src="art/gacha.png" alt="" loading="lazy">${GORBS.map((_, i) => i).filter(i => gs().own[i]).slice(-3).reverse().map((i, k) => `<span class="gfl">${orbHtml(i, [44, 32, 26][k], 'still')}</span>`).join('')}</div>
       <div class="gtxt"><div class="gtok"><b>${dev ? '∞' : gAvail()}</b><span>tirades</span></div>${gLuckBar()}</div></div>
     <div class="gbtns"><button class="primary gten" onclick="gachaPull10()" ${gCan10() ? '' : 'disabled'}>${ic('play')}Tirar ×10</button><button class="gone" onclick="gachaPull()" ${gCan() ? '' : 'disabled'}>×1</button></div>
     <button class="gcollbtn" onclick="gachaColl()" aria-label="Col·lecció ${n} de ${GORBS.length}"><span>Col·lecció</span><span class="gbar"><i style="width:${pct}%"></i></span><b>${n}<small>/${GORBS.length}</small></b>${ic('right')}</button>
@@ -2808,145 +3338,184 @@ function gSheet(html, cls = '', style = '') {
   return s;
 }
 function gTimersOff() { if (gW && gW.timers) gW.timers.forEach(clearTimeout); }
-function gClose() { gTimersOff(); const s = document.getElementById('gsheet'); if (s) s.hidden = true; document.body.classList.remove('gopen', 'gwishing'); clearTimeout(gT); if (tab === 'profile') render(); }
+function gClose() { gTimersOff(); fxStop(); const s = document.getElementById('gsheet'); if (s) s.hidden = true; document.body.classList.remove('gopen', 'gwishing'); clearTimeout(gT); if (tab === 'profile') render(); }
 let gT;
-// ---- Tirada estil "wish": cinemàtica neutra (sense pistes) → esferes una a una (de menys a més rara) → resum ----
-let gW = null;
-// Cinemàtica de la tirada. Capes (de fons a primer pla): cel, estels amb profunditat, gran kanji, pètals, cercle màgic que es dibuixa,
-// canal de línies de velocitat, nucli d'energia que creix a cada impacte, meteors del color de cada tirada, ones d'impacte,
-// punts de progrés (un per tirada) i, segons la millor esfera, trons, feix de llum, ones de xoc i vinyeta. Res no diu quina esfera és.
-const W_RUNES = '✦◆☽✶◈△✷❖▽✺✵◇';
-function gStarsShadow(n, big) {
-  return [...Array(n)].map(() => `${(gRand() * 100).toFixed(1)}vw ${(gRand() * 100).toFixed(1)}vh 0 ${(gRand() * (big ? 1.2 : .6)).toFixed(1)}px rgba(255,255,255,${(.35 + gRand() * .65).toFixed(2)})`).join(',');
+// ---- Efectes a pantalla completa ----
+// Un sol llenç (.gfx) i un sol bucle: el cel (WebGL, a mitja resolució perquè és suau) i a sobre, nítid, tot el que és fi: línies de velocitat,
+// cercle de set puntes, planetes, meteors, la closca que s'esquerda i els trossos quan es trenca. El mateix llenç continua darrere de l'esfera.
+// El bucle s'atura sol quan es tanca el full o el llenç surt de la pantalla.
+const gCalm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const fHex = h => [1, 3, 5].map(k => parseInt(h.slice(k, k + 2), 16) / 255), fCss = (c, a = 1) => `rgba(${c.map(x => Math.round(Math.max(0, Math.min(1, x)) * 255))},${a})`;
+const fMix = (a, b, t) => a.map((x, k) => x + (b[k] - x) * t), fSm = (a, b, x) => { x = Math.max(0, Math.min(1, (x - a) / (b - a))); return x * x * (3 - 2 * x); };
+const T_COL = G_TIERS.map(t => fHex(t[2])), fHue = h => oRgb(((h % 360) + 360) % 360, 95, 68);
+const fGlows = new Map();   // taques de llum ja pintades, una per color
+function fGlow(x, col, px, py, r, a) {
+  const c = col.map(v => Math.round(v * 12) / 12), k = c.join(); let g = fGlows.get(k);
+  if (!g) { g = document.createElement('canvas'); g.width = g.height = 64; const y = g.getContext('2d'), d = y.createRadialGradient(32, 32, 0, 32, 32, 32); d.addColorStop(0, fCss(fMix(c, [1, 1, 1], .75))); d.addColorStop(.18, fCss(c, .75)); d.addColorStop(.5, fCss(c, .2)); d.addColorStop(1, fCss(c, 0)); y.fillStyle = d; y.fillRect(0, 0, 64, 64); if (fGlows.size > 160) fGlows.clear(); fGlows.set(k, g); }
+  x.globalAlpha = Math.max(0, Math.min(1, a)); x.drawImage(g, px - r, py - r, r * 2, r * 2); x.globalAlpha = 1;
 }
-function gCircleSvg() {
-  // Heptagrama regular {7/3}: set puntes, una cap amunt, inscrites al cercle de punts (r=62)
-  const oct = [0, 3, 6, 2, 5, 1, 4].map(j => { const a = (j * 360 / 7 - 90) * Math.PI / 180; return `${(62 * Math.cos(a)).toFixed(2)},${(62 * Math.sin(a)).toFixed(2)}`; }).join(' ');
-  const runes = [...W_RUNES].map((c, j) => `<text x="0" y="-70" text-anchor="middle" transform="rotate(${j * (360 / W_RUNES.length)})">${c}</text>`).join('');
-  return `<svg class="wcircle" viewBox="-100 -100 200 200" aria-hidden="true">
-    <g class="cg a"><circle r="98" stroke-dasharray=".8 7.75" stroke-width="2.6" opacity=".7"/><circle class="dr" r="94"/><circle r="89" stroke-dasharray="1.5 4.5"/></g>
-    <g class="cg b">${runes}<circle class="dr" r="80"/><circle r="62" stroke-dasharray="3 3"/></g>
-    <g class="cg c"><polygon class="dr" pathLength="620" stroke-linejoin="miter" points="${oct}"/><circle class="dr" r="22"/></g></svg>`;
+const h1_ = n => { const s = Math.sin(n * 12.9898) * 43758.5453; return s - Math.floor(s); };
+let FX = null, fxQ = 0;
+function fxNew(best, T, items) {
+  const cv = document.createElement('canvas'), W = innerWidth, H = innerHeight; cv.className = 'gfx'; cv.setAttribute('aria-hidden', 'true');
+  FX = { cv, x: cv.getContext('2d', { alpha: false }), W, H, cx: W / 2, cy: H * .46, best, T, items, t: 0, last: 0, boom: -1, col: T_COL[0].slice(), lvl: 0, k: 0, warp: 0, sh: 0, rings: [], bits: [], parts: [], planets: [], sky: .5, dpr: 0, slow: 0, n: 0, fade: 1,
+    st: [...Array(190)].map(() => ({ x: (gRand() - .5) * 2.4, y: (gRand() - .5) * 2.4, z: .08 + gRand(), c: gRand() })), seed: gRand() * 6 };
+  fxSize(oDpr());
+  // Planetes: esferes de debò, petites i lluny. N'hi ha més com més rara és la millor
+  const nP = best < 3 ? 0 : best < 5 ? 1 : best < 7 ? 2 : best < 9 ? 3 : 4, ids = [72, 74, 44, 94, 45, 31, 51].sort(() => gRand() - .5), at = [[-.37, -.33], [.36, -.27], [-.36, .33], [.37, .29]];
+  FX.planets = at.slice(0, nP).map(([x, y], k) => ({ x, y, i: ids[k], s: W * (.13 + gRand() * .07), d: .3 + .1 * k, p: gRand() * 6 }));
+  return FX;
 }
-function gRip(col) {
-  const c = document.querySelector('#gsheet .wrips'); if (!c) return;
-  const e = document.createElement('i'); e.style.setProperty('--mc', col); c.appendChild(e); setTimeout(() => e.remove(), 950);
-}
-function gWishStart(res) {
-  const n = res.length, W = innerWidth, H = innerHeight, best = Math.max(...res.map(r => gTi(r.i)));
-  // Ritme: l'inici és molt ràpid (les esferes que no interessen passen com un llamp) i el final és lent;
-  // com més bona és la millor esfera, més lent i llarg és el final. Només les 3 millors (èpic o més) tenen càmera lenta.
-  const asc = res.slice().sort((a, b) => gTi(a.i) - gTi(b.i));   // la millor arriba l'última
-  const nImp = Math.min(3, asc.filter(r => gTi(r.i) >= 3).length);
-  const fast = asc.slice(0, asc.length - nImp), slow = asc.slice(asc.length - nImp);
-  const items = [];
-  fast.forEach((r, k) => items.push({ r, dl: .12 + k * .07, du: .5 }));
-  const fastEnd = fast.length ? .12 + (fast.length - 1) * .07 + .5 : .45;
-  let cur = Math.max(fastEnd, .65), firstSlow = null;
-  slow.forEach(r => { const ti = gTi(r.i), du = .9 + .12 * ti; if (firstSlow === null) firstSlow = cur; items.push({ r, dl: cur, du }); cur += du * .92 + .4 + .08 * ti; });
-  const lastArr = items.reduce((m, it) => Math.max(m, it.dl + it.du * .92), 0);
-  const hold = nImp ? .9 + .14 * best : .35;
-  const T = Math.min(10.5, lastArr + hold), ts = firstSlow === null ? Math.max(.3, T - .8) : firstSlow, te = Math.max(.7, T - ts - .55);
-  gW = { res: res.slice().sort((a, b) => gTi(a.i) - gTi(b.i) || a.i - b.i), k: 0, n, ready: 0, timers: [] };
-  const cols = items.map(it => G_TIERS[gTi(it.r.i)][2]);
-  const bc = best === 9 ? '#ffffff' : G_TIERS[best][2];
-  const met = items.map((it, k) => {
-    const sx = (gRand() - .5) * W * 1.4, sy = -H * (.55 + gRand() * .25), a = Math.atan2(-sy, -sx) * 180 / Math.PI;
-    return `<i class="${gTi(it.r.i) === 9 ? 'rb' : ''}" style="--mc:${cols[k]};--sx:${sx.toFixed(0)}px;--sy:${sy.toFixed(0)}px;--rot:${a.toFixed(1)}deg;--dl:${it.dl.toFixed(3)}s;--du:${it.du.toFixed(3)}s"></i>`;
-  }).join('');
-  const tun = [...Array(26)].map((_, k) => `<i style="--a:${Math.round(k * 14 + (k % 3) * 3)}deg;--dl:${(((k * 37) % 100) / 100 * Math.min(T, 1.6) * .5).toFixed(2)}s"></i>`).join('');
-  const petals = [...Array(12)].map(() => `<i style="--x:${(gRand() * 100).toFixed(1)}vw;--w:${(7 + gRand() * 9).toFixed(1)}px;--du:${(7 + gRand() * 6).toFixed(1)}s;--dl:${(-gRand() * 8).toFixed(1)}s;--dx:${((gRand() - .5) * 40).toFixed(0)}vw"></i>`).join('');
-  // Planetes i estels que apareixen durant la part lenta: com més rara és la millor esfera, més n'hi ha i més grans
-  const nPl = best < 3 ? 0 : best < 5 ? 1 : best < 7 ? 2 : best < 9 ? 3 : 4, nSp = best < 3 ? 0 : 5 + (best - 3) * 2;
-  const slots = [[16, 13], [84, 20], [14, 84], [86, 79]], big = best >= 7;
-  const cosmos = [...Array(nPl)].map((_, k) => {
-    const c = G_TIERS[Math.min(best, 3 + k * 2 > 9 ? 9 : 3 + k * 2)][2], s = (big ? 13 : 10) + gRand() * 5, pd = ts + te * (.08 + .2 * k);
-    return `<i class="wpl${(k % 2 === 1 || best >= 6) ? ' rg' : ''}" style="--x:${slots[k][0]}%;--y:${slots[k][1]}%;--s:${s.toFixed(1)}vmin;--pc:${c};--pd:${pd.toFixed(2)}s;--pt:${(7 + gRand() * 5).toFixed(1)}s;--dx:${((gRand() - .5) * 5).toFixed(1)}vmin;--dy:${((gRand() - .5) * 5).toFixed(1)}vmin"></i>`;
-  }).join('') + [...Array(nSp)].map((_, k) => {
-    const c = k % 3 === 0 ? G_TIERS[best][2] : '#ffffff', s = (best >= 6 ? 10 : 7) + gRand() * (best >= 6 ? 14 : 8), pd = ts + te * gRand() * .85;
-    return `<i class="wsp" style="--x:${(4 + gRand() * 92).toFixed(1)}%;--y:${(4 + gRand() * 86).toFixed(1)}%;--s:${s.toFixed(1)}px;--sc:${c};--pd:${pd.toFixed(2)}s;--pt:${(1.4 + gRand() * 1.6).toFixed(2)}s"></i>`;
-  }).join('');
-  const dots = items.map((_, k) => `<i style="--dc:${cols[k]}"></i>`).join('');
-  const extra = (best >= 5 ? '<div class="wbolt"></div>' : '') + (best >= 6 ? '<div class="wbeam"></div><div class="wshock"></div><div class="wshock s2"></div><div class="wshock s3"></div>' : '') + (best >= 8 ? '<div class="wvig"></div>' : '');
-  gSheet(`<div class="gwish lv${best} ${best >= 3 ? 'shk' : ''}" style="--T:${T.toFixed(2)}s;--ts:${ts.toFixed(2)}s;--te:${te.toFixed(2)}s;--c1:${G_TIERS[0][2]};--sh:${[0, 0, 0, 3, 4, 5, 7, 9, 11, 13][best]}px;--e:0">
-    <div class="wsky"></div>
-    <div class="wtints" aria-hidden="true">${[...Array(best)].map((_, k) => `<i style="--tc:${k + 1 === 9 ? '#ffffff' : G_TIERS[k + 1][2]}"></i>`).join('')}</div>
-    <div class="wst s1" style="box-shadow:${gStarsShadow(30)}"></div><div class="wst s2" style="box-shadow:${gStarsShadow(20)}"></div><div class="wst s3" style="box-shadow:${gStarsShadow(10, true)}"></div>
-    <div class="wkan" aria-hidden="true">✦</div>
-    <div class="wpet" aria-hidden="true">${petals}</div>
-    ${best >= 7 ? `<div class="waur" aria-hidden="true" style="--a1:${G_TIERS[best - 1][2]};--a2:${best === 9 ? '#ff9ad0' : G_TIERS[best][2]}"><i></i><i></i></div>` : ''}
-    ${cosmos ? `<div class="wcos" aria-hidden="true">${cosmos}</div>` : ''}
-    ${best >= 3 ? '<div class="wrays" aria-hidden="true"></div>' : ''}
-    ${gCircleSvg()}
-    <div class="worb" aria-hidden="true">${items.map((_, k) => `<i style="--a:${(k * 360 / items.length).toFixed(1)}deg;--dc:${cols[k]}"><b></b></i>`).join('')}</div>
-    <div class="wshoot" aria-hidden="true">${[...Array(3)].map((_, k) => `<i style="--x:${(10 + gRand() * 70).toFixed(0)}vw;--y:${(4 + gRand() * 40).toFixed(0)}vh;--dl:${(.3 + k * 1.3 + gRand()).toFixed(2)}s;--pt:${(3.2 + gRand() * 2).toFixed(2)}s"></i>`).join('')}</div>
-    ${best >= 3 ? `<div class="wspk" aria-hidden="true">${[...Array(12)].map((_, k) => `<i style="--a:${(k * 30 + gRand() * 20).toFixed(0)}deg;--d:${(34 + gRand() * 26).toFixed(0)}vmin;--dl:${(gRand() * 1.6).toFixed(2)}s;--pt:${(1.3 + gRand() * .9).toFixed(2)}s"></i>`).join('')}</div>` : ''}
-    ${best >= 3 ? '<div class="wdim"></div><div class="wnova"></div>' : ''}${best >= 4 ? '<div class="wstreak"></div>' : ''}
-    <div class="wtun">${tun}</div>${extra}<div class="wring"></div>
-    <div class="wcore"><i></i></div>
-    <div class="wrips"></div><div class="wmet">${met}</div>
-    <div class="wdots" aria-hidden="true">${dots}</div>
-    <div class="wflash"></div>
-    <button class="wskip" onclick="gWishSkip()">Saltar ${ic('next')}</button></div>`, 'wish');
-  clearTimeout(gT); gT = setTimeout(gWishCards, T * 1000);
-  // Cada meteor que arriba al centre: ona, punt encès i el nucli creix
-  items.forEach((it, k) => gW.timers.push(setTimeout(() => {
-    const w = document.querySelector('#gsheet .gwish'); if (!w) return;
-    w.style.setProperty('--e', ((k + 1) / items.length).toFixed(2)); const d = w.querySelectorAll('.wdots i')[k]; if (d) d.classList.add('on');
-    const ob = w.querySelectorAll('.worb i')[k]; if (ob) ob.classList.add('on');   // l'energia de cada tirada queda orbitant el cercle
-    gRip(cols[k]);
-  }, (it.dl + it.du * .92) * 1000)));
-  gW.timers.push(setTimeout(() => { const w = document.querySelector('#gsheet .gwish'); if (w) w.classList.add('implode'); }, Math.max(0, T - .8) * 1000));
-  // El color de l'escena comença neutre i puja per les categories: les baixes ràpid, les altes durant el final lent
-  for (let j = 1; j <= best; j++) {
-    const at = j <= 2 || nImp === 0 ? .12 + .2 * j :ts + te * (.12 + .7 * (j - 3) / Math.max(1, best - 3));
-    gW.timers.push(setTimeout(() => {
-      const w = document.querySelector('#gsheet .gwish'); if (!w) return;
-      w.style.setProperty('--c1', j === 9 ? '#ffffff' : G_TIERS[j][2]); if (j === 9) w.classList.add('rbw');
-      // el resplendor de fons canvia amb un fos d'opacitat (barat), no repintant tot el cel
-      const ts_ = w.querySelectorAll('.wtints i'); ts_.forEach((e, k) => e.classList.toggle('on', k === j - 1));
-    }, at * 1000));
+function fxSize(d) { const f = FX; f.dpr = d; f.cv.width = Math.round(f.W * d); f.cv.height = Math.round(f.H * d); }
+function fxGo() { if (!fxQ) fxQ = requestAnimationFrame(fxLoop); }
+function fxStop() { cancelAnimationFrame(fxQ); fxQ = 0; FX = null; }
+function fxLoop(now) {
+  fxQ = 0; const sh = document.getElementById('gsheet'); if (!sh || sh.hidden) { FX = null; return; }
+  const live = [...sh.querySelectorAll('canvas.ol')], f = FX && FX.cv.isConnected ? FX : null; if (!f) FX = null;
+  if (!f && !live.length) return; let pend = 0;
+  if (f) {
+    const raw = f.last ? (now - f.last) / 1000 : .016; f.last = now; f.t += Math.min(.05, raw);
+    // Si el mòbil no hi arriba, baixa una mica la resolució (mai per sota d'1,25)
+    if (raw < .2) { f.slow = f.slow * .92 + raw * .08; if (++f.n > 25 && f.slow > .024 && f.dpr > 1.25) { f.n = 0; f.slow = .016; fxSize(Math.max(1.25, f.dpr - .35)); } }
+    if (f.fade > 0) fxDraw(f, Math.min(.05, raw));
   }
+  for (const c of live) {   // l'esfera de la revelació
+    const s = c._s || (c._s = { t0: now, last: now, slow: .016, n: 0 }), raw = (now - s.last) / 1000; s.last = now; if (raw < .2) s.slow = s.slow * .92 + raw * .08;
+    if (++s.n > 30 && s.slow > .024 && c.width > c.clientWidth * 1.3) { s.n = 0; s.slow = .016; c.width = c.height = Math.round(c.width * .84 / 4) * 4; }
+    const ok = oPaint(c.getContext('2d'), +c.dataset.i, c.width, 4 + c.dataset.i * .37 + (now - s.t0) / 1000); if (ok === undefined) { pend = 1; continue; }   // encara es prepara
+    if (!ok) { const o = c.closest('.orb'); if (o) o.outerHTML = orbCss(+c.dataset.i, parseFloat(o.dataset.z), 'live'); }
+  }
+  if (pend || !gCalm()) fxGo();
+}
+const fRing = (f, col, v = 1, w = 3, r = 0) => f.rings.push({ t: 0, col, v, w, r });
+function fSpark(f, n, col, v, life = 1) { for (let k = 0; k < n; k++) { const a = gRand() * 6.283, s = v * (.25 + gRand()); f.bits.push({ x: 0, y: 0, vx: Math.cos(a) * s, vy: Math.sin(a) * s, l: life * (.5 + gRand() * .7), t: 0, col, w: .8 + gRand() * 1.6 }); } }
+// Els trossos de la closca: triangles irregulars que surten disparats
+function fShatter(f) {
+  const R = f.R, N = 11, cs = [0, .42, .74, 1.02], pt = (a, r) => [Math.cos(a) * r * R, Math.sin(a) * r * R], jit = [...Array(4)].map(() => [...Array(N)].map(() => (gRand() - .5) * .34));
+  for (let j = 0; j < 3; j++) for (let k = 0; k < N; k++) { const g = (r, q) => pt((q % N + jit[r][q % N]) * 6.283 / N, cs[r] * (1 + jit[r][q % N] * .3)), q = [g(j, k), g(j + 1, k), g(j + 1, k + 1), g(j, k + 1)], cx = q.reduce((a, p) => a + p[0], 0) / 4, cy = q.reduce((a, p) => a + p[1], 0) / 4, l = Math.hypot(cx, cy) || 1, v = f.W * (1 + gRand() * 1.5) * (1.25 - j * .2);
+    f.parts.push({ q: q.map(p => [p[0] - cx, p[1] - cy]), x: cx, y: cy, vx: cx / l * v, vy: cy / l * v, z: 1, vz: gRand() * 2.6, a: 0, va: (gRand() - .5) * 12, f: gRand() * 6, vf: 4 + gRand() * 9, t: 0, l: .8 + gRand() * .7, s: gRand() }); }
+}
+// El moment de trencar-se. Com més rara, més ones, més espurnes i més sacsejada
+function fxBoom() {
+  const f = FX; if (!f || f.boom >= 0) return; f.boom = f.t; f.lvl = f.best; const b = f.best, c = T_COL[b];
+  if (f.R) fShatter(f); fRing(f, [1, 1, 1], 2.6, 5); for (let k = 0; k < Math.floor(b / 2); k++) fRing(f, b === 9 ? fHue(k * 80) : c, 2 - k * .3, 4, -k * .09); fSpark(f, 40 + b * 16, c, f.W * (1 + b * .12), .8 + b * .07); f.sh = [2, 3, 4, 7, 9, 11, 14, 17, 20, 24][b];
+  f.last = 0; fxGo();
+}
+function fPoly(x, n, st, R, a) { x.beginPath(); for (let k = 0; k <= n; k++) { const t = a + (k * st % n) * 6.2832 / n - 1.5708; x[k ? 'lineTo' : 'moveTo'](Math.cos(t) * R, Math.sin(t) * R); } x.closePath(); }
+function fxDraw(f, dt) {
+  const { x, W, H, cx, cy, best } = f, t = f.t, pre = f.boom < 0, u = Math.min(1, t / f.T), ts = pre ? 0 : t - f.boom, rb = best === 9 && (f.lvl === 9);
+  const target = rb ? fMix(fHue(t * 70), [1, 1, 1], .25) : T_COL[f.lvl], ez = 1 - Math.exp(-dt * 6); f.col = fMix(f.col, target, ez); const col = f.col;
+  // Ritme: avança cada cop més, contenció just abans de trencar-se, esclat i calma
+  const hush = pre ? fSm(f.T - (best >= 6 ? .75 : .45), f.T - .08, t) : 0, v = pre ? .12 + 1.25 * fSm(.05, .9, u) ** 1.6 * (.55 + best * .06) - hush * 1.6 : .05 + 2.6 * Math.exp(-ts * 3.2);
+  f.k += (((pre ? .3 + .7 * (best ? Math.max(f.lvl / best, u * .8) : u) : 1)) - f.k) * (1 - Math.exp(-dt * 5)); f.warp += v * dt; f.sh *= Math.exp(-dt * 4.2);
+  const calm = [0, 0, .12, .34, .42, .5, .62, .74, .86, 1][best], I = pre ? (.62 + .38 * fSm(0, .7, u)) * (1 - .82 * hush) : calm + (1.25 - calm) * Math.exp(-ts * 1.9);
+  f.sky += (I - f.sky) * (1 - Math.exp(-dt * 10));
+  if (!pre && best < 3 && ts > 2.6) f.fade = 0;   // les corrents no gasten bateria: el fons es queda quiet
+  x.setTransform(f.dpr, 0, 0, f.dpr, 0, 0); x.globalCompositeOperation = 'source-over'; x.globalAlpha = 1;
+  const qx = (gRand() - .5) * f.sh, qy = (gRand() - .5) * f.sh, z = .3 + .05 * f.dpr, w = Math.min(O_MAX, Math.round(W * z)), h = Math.min(O_MAX, Math.round(H * z));   // el cel és suau: amb pocs píxels n'hi ha prou
+  const sk = oDraw('sky', w, h, { T: t + f.seed, E: (.5 - cy / H) * H / W, X: f.warp + f.seed, G: rb ? 1 : 0, K: f.sky, A: col, C: fMix(col, oRgb((best * 47 + 210) % 360, 80, 60), .55) });
+  if (sk) { x.imageSmoothingQuality = 'high'; x.drawImage(sk, 0, O_MAX - h, w, h, -14 + qx * .5, -14 + qy * .5, W + 28, H + 28); }
+  else { const g = x.createRadialGradient(cx, cy, 0, cx, cy, H * .6); g.addColorStop(0, fCss(fMix([.02, .02, .05], col, .5 * f.sky))); g.addColorStop(1, '#05060d'); x.fillStyle = g; x.fillRect(0, 0, W, H); }
+  x.translate(cx + qx, cy + qy); x.globalCompositeOperation = 'lighter'; x.lineCap = 'round';
+  // Estels i línies de velocitat, en tres passades segons la distància
+  const F = W * .62, L = .02 + Math.abs(v) * .075; [[0, .34, 1.9, .95], [.34, .67, 1.25, .7], [.67, 1.1, .8, .45]].forEach(([a, b, lw, al], j) => {
+    x.beginPath(); for (const s of f.st) { if (j === 0) { s.z -= v * dt * .62; if (s.z < .05) { s.z += 1; } else if (s.z > 1.07) s.z -= 1; } if (s.z < a || s.z >= b) continue; const X = s.x * F / s.z, Y = s.y * F / s.z; if (Math.abs(X) > W || Math.abs(Y) > H) continue; const z2 = s.z + L * Math.max(.25, s.z); x.moveTo(X, Y); x.lineTo(s.x * F / z2 + .1, s.y * F / z2); }
+    x.lineWidth = lw; x.strokeStyle = fCss(j === 1 ? fMix(col, [1, 1, 1], .35) : [1, 1, 1], al * (pre ? .5 + .5 * u : .3 + .7 * Math.exp(-ts * 2)) * (1 - hush * .5)); x.stroke(); });
+  // Planetes
+  if (f.planets.length) { x.globalCompositeOperation = 'source-over'; f.planets.forEach((p, k) => { const a = pre ? fSm(p.d, p.d + .2, u) * (1 - hush * .6) : best >= 7 ? 1 : Math.max(0, 1 - ts * 1.4); if (a <= 0) return; const s = oStill(p.i, 192); if (!s) return; const e = O_EXT[gTi(p.i)], z = p.s * e * (.8 + .2 * a) * (pre ? 1 : 1 + .25 * (1 - Math.exp(-ts * 2))), m = pre ? 1 : 1 + .16 * (1 - Math.exp(-ts * 2)); x.globalAlpha = a * .9; x.drawImage(s, p.x * W * m + Math.sin(t * .4 + p.p) * 6 - z / 2, p.y * H * m + Math.cos(t * .33 + p.p) * 6 - z / 2, z, z); }); x.globalAlpha = 1; x.globalCompositeOperation = 'lighter'; }
+  const R0 = Math.min(W, H) * .185, br = 1 + .018 * Math.sin(t * 5) * (1 + u); f.R = R0 * br * (pre ? 1 - .2 * hush : 1);
+  // Cercle amb l'estrella de set puntes: es dibuixa sol, gira i es tanca abans de l'esclat
+  if (pre || best >= 6) {
+    const d = pre ? fSm(.01, .3, u) : 1, o = pre ? (.16 + .6 * d) * (1 - hush * .3) : (.5 + .3 * Math.sin(t)) * (best - 4) / 6 * Math.min(1, ts), S = W * .41 * (pre ? (1.12 - .12 * d) * (1 - .42 * hush) : 1.02 + .5 * Math.exp(-ts * 3)), lc = fMix(col, [1, 1, 1], .25);
+    x.save(); x.strokeStyle = fCss(lc, o); x.lineWidth = 1.3; x.rotate(t * .12); x.beginPath(); x.arc(0, 0, S, -1.57, -1.57 + 6.2832 * d); x.stroke(); x.lineWidth = 4; x.setLineDash([1.2, S * 6.2832 / 84 - 1.2]); x.lineCap = 'butt'; x.beginPath(); x.arc(0, 0, S * 1.045, 0, 6.2832 * d); x.stroke(); x.setLineDash([]);
+    x.rotate(-t * .3); x.lineWidth = 1.5; const P = S * .985, len = 7 * 2 * P * Math.sin(3 * Math.PI / 7); x.setLineDash([len * d, len]); fPoly(x, 7, 3, P, 0); x.stroke(); x.setLineDash([]); x.lineWidth = 1; x.beginPath(); x.arc(0, 0, S * .69, 0, 6.2832 * d); x.stroke();
+    for (let k = 0; k < 7; k++) { const a = k * 6.2832 / 7 - 1.5708; if (k / 7 < d) fGlow(x, lc, Math.cos(a) * P, Math.sin(a) * P, 9 + 3 * Math.sin(t * 3 + k), o * 1.1); } x.restore();
+  }
+  if (pre) {
+    // Energia que hi entra: es veu més ràpida com més a prop del final
+    for (let k = 0; k < 26; k++) { const p = (t * (.35 + u * .75) + k * .618) % 1, a = h1_(k + Math.floor(t * (.35 + u * .75) + k * .618) * 7.3) * 6.283 + p * 1.7, r = W * .62 * (1 - p) ** 1.5 + R0 * .8, q = Math.min(1, p * 4) * (1 - hush); fGlow(x, col, Math.cos(a) * r, Math.sin(a) * r, 3 + 5 * p, q * .8); }
+    // Una llum per tirada: arriba com un meteor i queda girant al voltant
+    if (f.items.length > 1) f.items.forEach((it, k) => { const q = (t - it.at) / .55; if (q < 0) return; const lastOne = k === f.items.length - 1, c = lastOne ? col : T_COL[it.ti], a = k * 6.2832 / f.items.length + t * .55 + hush * 3, S = W * .305 * (1 - hush * .55), tx = Math.cos(a) * S, ty = Math.sin(a) * S;
+      if (q < 1) { const e = 1 - (1 - q) ** 3, X = it.x + (tx - it.x) * e, Y = it.y + (ty - it.y) * e, b = Math.max(0, e - .22), X2 = it.x + (tx - it.x) * b, Y2 = it.y + (ty - it.y) * b, g = x.createLinearGradient(X2, Y2, X, Y); g.addColorStop(0, fCss(c, 0)); g.addColorStop(1, fCss(fMix(c, [1, 1, 1], .5), .95)); x.strokeStyle = g; x.lineWidth = 3.2; x.beginPath(); x.moveTo(X2, Y2); x.lineTo(X, Y); x.stroke(); fGlow(x, c, X, Y, 17, 1); }
+      else { if (!it.hit) { it.hit = 1; fRing(f, c, .7, 2); fSpark(f, 8, c, W * .5, .5); f.sh = Math.max(f.sh, 1.5 + it.ti * .7); } x.strokeStyle = fCss(c, .45); x.lineWidth = 2; x.beginPath(); x.arc(0, 0, S, a - .3, a); x.stroke(); fGlow(x, c, tx, ty, 13, 1); } });
+    // La closca
+    fGlow(x, col, 0, 0, f.R * (2.1 + f.k * 1.1), (.35 + .4 * f.k) * (1 - hush * .4));
+    const e = 1.75, px = Math.min(620, Math.round(R0 * 2 * e * f.dpr)), born = fSm(0, .1, u), s = oDraw('shell', px, px, { T: t * 1.2, E: e, X: f.seed, G: 0, K: Math.min(1, f.k * (.62 + .38 * u) + hush * .3), A: col, B: fMix(col, [1, 1, 1], .4), C: col, D: fMix(col, [0, 0, 0], .8) }), z = f.R * 2 * e * (.75 + .25 * born), jx = (gRand() - .5) * u * u * (2 + best * .55), jy = (gRand() - .5) * u * u * (2 + best * .55);
+    x.globalCompositeOperation = 'source-over'; x.globalAlpha = born; if (s) x.drawImage(s, 0, O_MAX - px, px, px, jx - z / 2, jy - z / 2, z, z); else { x.fillStyle = '#17151a'; x.beginPath(); x.arc(jx, jy, f.R, 0, 6.2832); x.fill(); x.strokeStyle = fCss(col); x.lineWidth = 2; x.stroke(); } x.globalAlpha = 1; x.globalCompositeOperation = 'lighter';
+    if (hush > 0 && best >= 3) { const a = Math.sin(Math.PI * Math.min(1, hush * 1.02)); x.fillStyle = fCss(fMix(col, [1, 1, 1], .6), a * .9); x.beginPath(); x.ellipse(0, 0, W * .62 * hush, 1.6 + best * .22, 0, 0, 6.2832); x.fill(); if (best >= 7) { x.beginPath(); x.ellipse(0, 0, 1.6 + best * .2, H * .55 * hush, 0, 0, 6.2832); x.fill(); } }
+  } else fxAfter(f, x, ts, dt, col);
+  // Ones, trossos i espurnes
+  f.rings = f.rings.filter(r => (r.t += dt) + r.r < 1.15); f.rings.forEach(r => { const q = r.t + r.r; if (q < 0) return; const e = 1 - Math.exp(-q * 3.4 * Math.max(.7, r.v * .6)), a = (1 - q / 1.15) ** 2; x.strokeStyle = fCss(r.col, a); x.lineWidth = r.w * (1 - e) + .8; x.beginPath(); x.arc(0, 0, R0 + W * .55 * r.v * e, 0, 6.2832); x.stroke(); x.strokeStyle = fCss(r.col, a * .18); x.lineWidth = r.w * 7 * (1 - e * .5); x.stroke(); });
+  f.bits = f.bits.filter(b => (b.t += dt) < b.l); f.bits.forEach(b => { const d = Math.exp(-dt * 2.6); b.vx *= d; b.vy *= d; b.x += b.vx * dt; b.y += b.vy * dt; const a = 1 - b.t / b.l; x.strokeStyle = fCss(fMix(b.col, [1, 1, 1], a * .7), a); x.lineWidth = b.w; x.beginPath(); x.moveTo(b.x, b.y); x.lineTo(b.x - b.vx * .035 - .1, b.y - b.vy * .035); x.stroke(); });
+  if (f.parts.length) { x.globalCompositeOperation = 'source-over'; f.parts = f.parts.filter(p => (p.t += dt) < p.l); f.parts.forEach(p => { const d = Math.exp(-dt * 1.5); p.vx *= d; p.vy *= d; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.a += p.va * dt; p.f += p.vf * dt; const fl = Math.cos(p.f), a = Math.min(1, (1 - p.t / p.l) * 2.2), hot = Math.exp(-p.t * 3);
+    x.save(); x.translate(p.x, p.y); x.rotate(p.a); x.scale(p.z, p.z * (.2 + .8 * Math.abs(fl))); x.globalAlpha = a; x.beginPath(); p.q.forEach((q, k) => x[k ? 'lineTo' : 'moveTo'](q[0], q[1])); x.closePath(); const s = .07 + .22 * Math.max(0, fl) * p.s; x.fillStyle = fCss(fMix([s, s, s * 1.12], col, hot * .5)); x.fill(); x.lineWidth = 1.4; x.strokeStyle = fCss(fMix(col, [1, 1, 1], .5), .35 + .6 * hot); x.stroke(); x.restore(); }); x.globalAlpha = 1; x.globalCompositeOperation = 'lighter'; }
+  if (!pre && ts < .7) { x.setTransform(f.dpr, 0, 0, f.dpr, 0, 0); x.fillStyle = fCss(fMix([1, 1, 1], T_COL[best], Math.min(1, ts * 3)), (1 - ts / .7) ** 2.4 * (best < 3 ? .55 : best < 6 ? .8 : 1)); x.fillRect(0, 0, W, H); }
+}
+// Després de l'esclat, cada categoria té la seva posada en escena
+function fxAfter(f, x, ts, dt, col) {
+  const { W, H, best: b } = f, oy = f.oy || 0, t = f.t, inn = Math.min(1, ts * 1.4), wh = [1, 1, 1]; if (b < 3) return;
+  x.save(); x.translate(0, oy * fSm(0, 1, (ts - (f.hold || 0)) / .8));
+  const beam = (a, w, l, al, c) => { const g = x.createLinearGradient(0, 0, Math.cos(a) * l, Math.sin(a) * l); g.addColorStop(0, fCss(c, al)); g.addColorStop(1, fCss(c, 0)); x.fillStyle = g; x.beginPath(); x.moveTo(0, 0); x.lineTo(Math.cos(a - w) * l, Math.sin(a - w) * l); x.lineTo(Math.cos(a + w) * l, Math.sin(a + w) * l); x.fill(); };
+  const nb = b >= 6 ? 14 : 7; for (let k = 0; k < nb; k++) beam(k * 6.2832 / nb + t * .07 * (k % 2 ? 1 : -1) + k * k, .05 + .03 * Math.sin(t * .8 + k), H * .62, (.05 + b * .018) * inn * (.6 + .4 * Math.sin(t * .9 + k * 2)), b === 9 ? fHue(k * 26 + t * 40) : col);
+  if (b >= 6) { const a = inn * (.12 + .03 * b) * (.85 + .15 * Math.sin(t * 2)), w = W * (.10 + .02 * b), g = x.createLinearGradient(-w, 0, w, 0); g.addColorStop(0, fCss(col, 0)); g.addColorStop(.5, fCss(fMix(col, wh, .5), a)); g.addColorStop(1, fCss(col, 0)); x.fillStyle = g; x.fillRect(-w, -H, w * 2, H * 2); }
+  if (b >= 7) for (let k = 0; k < 3; k++) { x.save(); x.rotate(-.35 + k * .5 + t * .03); x.scale(1, .3); x.strokeStyle = fCss(b === 9 ? fHue(k * 120 + t * 50) : fMix(col, wh, .3), .3 * inn); x.lineWidth = 1.4; const r = W * (.5 + k * .1); x.beginPath(); x.arc(0, 0, r, 0, 6.2832); x.stroke(); const a = t * (.7 - k * .12) + k * 2; x.restore(); const c = Math.cos(a) * r, s = Math.sin(a) * r * .3, q = -.35 + k * .5 + t * .03; fGlow(x, col, c * Math.cos(q) - s * Math.sin(q), c * Math.sin(q) + s * Math.cos(q), 12, inn); }
+  x.restore();
+  // Partícules: brases que pugen (3, 5), pluja d'or (4), pètals de llum (6), pols d'estels (7+)
+  const up = b === 3 || b === 5, n = [0, 0, 0, 16, 34, 34, 30, 36, 44, 56][b]; for (let k = 0; k < n; k++) { const r = (k * .618) % 1, s = .05 + .07 * ((k * .37) % 1), p = (t * s + r) % 1, X = (((k * .7548) % 1) - .5) * W * 1.05 + Math.sin(t * .8 + k) * 14, Y = up ? H * (.6 - p * 1.15) : H * (p * 1.15 - .6), a = Math.sin(p * 3.14) * inn, c = b === 9 ? fHue(k * 37 + t * 30) : k % 3 ? col : wh;
+    if (b === 4 || b === 6) { x.save(); x.translate(X, Y); x.rotate(t * (1 + r) + k); x.scale(1, .25 + .75 * Math.abs(Math.sin(t * 2.2 + k))); x.fillStyle = fCss(fMix(c, wh, .25), a * .85); const z = 3 + 4 * r; x.beginPath(); x.moveTo(0, -z); x.quadraticCurveTo(z, 0, 0, z); x.quadraticCurveTo(-z * (b === 6 ? 1 : .4), 0, 0, -z); x.fill(); x.restore(); } else fGlow(x, c, X, Y, 4 + 7 * r, a * (.55 + .45 * Math.sin(t * 4 + k * 2))); }
+  if (b >= 8 && Math.floor(ts / 2.2) !== f.pul) { f.pul = Math.floor(ts / 2.2); if (ts > 1) f.rings.push({ t: 0, r: 0, v: 1.5, w: 2.5, col: b === 9 ? fHue(ts * 90) : col }); }
+}
+let gW = null;
+// Cinemàtica: una closca fosca s'esquerda i puja de color categoria a categoria, es fa el silenci i es trenca. El que dura depèn de la millor.
+const W_T = [1.7, 1.8, 2.1, 2.7, 3.1, 3.5, 4.1, 4.7, 5.4, 6.2];
+function gWishStart(res) {
+  const n = res.length, best = Math.max(...res.map(r => gTi(r.i))), T = W_T[best] + (n > 1 ? 1 : 0);
+  gW = { res: res.slice().sort((a, b) => gTi(a.i) - gTi(b.i) || a.i - b.i), k: 0, n, ready: 0, timers: [] };
+  clearTimeout(gT); oWarm(['sky', 'shell', ...new Set(res.map(r => ORB_L[r.i][0]))]); if (gCalm()) return gWishCards();
+  const W = innerWidth, H = innerHeight, items = gW.res.map((r, k) => { const a = gRand() * 6.283; return { ti: gTi(r.i), at: .25 + k * (T * .46) / n, x: Math.cos(a) * W * .8, y: Math.sin(a) * H * .62 }; });   // la millor arriba l'última
+  fxStop(); const f = fxNew(best, T, items);
+  gSheet(`<div class="gwish g2"><button class="wskip" onclick="gWishSkip()">Saltar ${ic('next')}</button></div>`, 'wish');
+  document.querySelector('#gsheet .gwish').prepend(f.cv); fxGo();
+  gT = setTimeout(gWishCards, T * 1000);
+  // El color puja per les categories; cada graó, un batec
+  for (let j = 1; j <= best; j++) gW.timers.push(setTimeout(() => { if (FX !== f) return; f.lvl = j; fRing(f, j === 9 ? [1, 1, 1] : T_COL[j], .8 + j * .12, 2 + j * .4); fSpark(f, 6 + j * 4, T_COL[j], W * (.5 + j * .06), .6); f.sh = Math.max(f.sh, 1 + j * 1.1); }, T * (.1 + .68 * j / best) * 1000));
 }
 function gWishSkip() { clearTimeout(gT); gTimersOff(); if (gW && gW.n > 1) gWishSummary(); else gWishCards(); }
 // Després de la cinemàtica: al ×10 es veuen tots els resultats de cop; a la tirada ×1, l'esfera sola
 function gWishCards() { if (!gW) return; clearTimeout(gT); gTimersOff(); gW.k = 0; if (gW.n > 1) gWishSummary(); else gCard(); }
-function gCardNext() {
-  if (!gW || Date.now() < gW.ready) return;
-  if (++gW.k >= gW.n) gWishSummary(); else gCard();
+// Passa el llenç de la cinemàtica al full nou (sense tall) i el fa esclatar
+function gFxKeep() { const s = document.getElementById('gsheet'), f = FX; if (!f || !s) return null; s.prepend(f.cv); fxBoom(); return f; }
+// L'esfera surt del lloc on s'ha trencat la closca i després puja al seu lloc
+function gRise(el, f, hold) {
+  if (!el || gCalm()) return; const r = el.getBoundingClientRect(), dy = f ? f.cy - (r.top + r.height / 2) : 0; if (f) { f.oy = -dy; f.hold = hold; }
+  const T = 700 + hold * 1000, h = hold * 1000 / T; el.animate([{ transform: `translateY(${dy}px) scale(.55)`, opacity: 0, easing: 'cubic-bezier(.1,.7,.2,1)' }, { transform: `translateY(${dy}px) scale(1.04)`, opacity: 1, offset: Math.max(.25, h * .7), easing: 'ease-in-out' }, { transform: `translateY(${dy}px) scale(1.04)`, opacity: 1, offset: Math.max(.26, h), easing: 'cubic-bezier(.45,0,.15,1)' }, { transform: 'none', opacity: 1 }], { duration: T, fill: 'backwards' });
 }
 // Una esfera de la tirada, a pantalla completa
 function gCard() {
-  const r = gW.res[gW.k], i = r.i, t = gTier(i), ti = gTi(i), g = gs(), n = gW.n, single = n === 1;
-  const h1 = (i * 47 + ti * 23) % 360, nb = ti >= 4 ? 6 + ti * 3 : 0;
-  const burst = nb ? `<div class="gburst" aria-hidden="true">${[...Array(nb)].map((_, k) => `<i style="--a:${Math.round(k * 360 / nb + (k % 2) * 9)}deg;--d:${90 + (k % 3) * 38 + ti * 6}px"></i>`).join('')}</div>` : '';
-  gW.ready = Date.now() + (ti >= 6 ? 1500 : 650);
-  const acts = single
-    ? `<div class="row"><button onclick="gEquip(${i});gClose()">${ic('check')}Posar-la</button><button onclick="gClose()">Tancar</button></div>
-       <div class="row" style="margin-top:8px"><button class="small" onclick="gachaPull()" ${gCan() ? '' : 'disabled'}>Tirar ×1</button><button class="small" onclick="gachaPull10()" ${gCan10() ? '' : 'disabled'}>Tirar ×10</button></div>`
-    : `<p class="gtap">${gW.k === n - 1 ? 'Toca per veure el resum' : 'Toca per continuar'}</p>`;
-  gSheet(`${ti >= 6 ? '<div class="gflash" aria-hidden="true"></div>' : ''}
-    ${n > 1 ? `<button class="wskip" onclick="gWishSkip()">Saltar ${ic('next')}</button>` : ''}
-    <div class="gbox" style="--tc:${t[2]}" ${n > 1 ? 'onclick="gCardNext()"' : ''}>
-      ${n > 1 ? `<div class="gprog" aria-hidden="true">${gW.res.map((_, k) => `<i class="${k <= gW.k ? 'on' : ''}"></i>`).join('')}</div>` : ''}
-      <div class="gstage"><div class="gorbwrap">${orbHtml(i, 150, 'live')}</div>${burst}</div>
+  const r = gW.res[gW.k], i = r.i, t = gTier(i), ti = gTi(i), g = gs(), hold = [.15, .15, .25, .45, .55, .65, .9, 1.05, 1.25, 1.6][ti], sz = Math.round(Math.min(ti < 3 ? 168 : 184, innerWidth * .5)), old = FX;
+  const s = gSheet(`<div class="gbox" style="--tc:${t[2]}">
+      <div class="gstage g2"><div class="gorb2">${orbHtml(i, sz, 'live')}</div></div>
       <div class="gres"><span class="gtier">${t[0]}</span><h3>${esc(GORBS[i])}</h3>
         <p class="godds">1 entre ${gFmt(gOdds(i))}</p>
-        <p class="gnew">${r.isNew ? 'Esfera nova!' : `Repetida · ×${g.own[i]}`}</p>${acts}</div></div>`,
-    `orbcard t-${t[0].replace(' ', '')} tier${ti}`, `--gh:${h1};--ga:${[0, 0, .1, .22, .3, .4, .5, .58, .66, .7][ti]}`);
+        <p class="gnew">${r.isNew ? 'Esfera nova!' : `Repetida · ×${g.own[i]}`}</p>
+        <div class="row"><button onclick="gEquip(${i});gClose()">${ic('check')}Posar-la</button><button onclick="gClose()">Tancar</button></div>
+        <div class="row" style="margin-top:8px"><button class="small" onclick="gachaPull()" ${gCan() ? '' : 'disabled'}>Tirar ×1</button><button class="small" onclick="gachaPull10()" ${gCan10() ? '' : 'disabled'}>Tirar ×10</button></div></div></div>`,
+    `orbcard g2 t-${t[0].replace(' ', '')} tier${ti}`, `--gh:${oHue(i)};--ga:${old ? 0 : [0, 0, .1, .22, .3, .4, .5, .58, .66, .7][ti]};--hd:${gCalm() ? 0 : hold}s`);
+  const f = gFxKeep(); gRise(s.querySelector('.gorb2'), f, hold); fxGo();
   requestAnimationFrame(() => requestAnimationFrame(() => { const s = document.getElementById('gsheet'); if (s) s.classList.add('open'); }));
 }
-// Resum de la tirada: totes les esferes, de més a menys rares
+// Resum de la tirada: la millor, gran i viva a dalt; la resta entren de menys a més rares
 function gWishSummary() {
   clearTimeout(gT); if (!gW) return;
-  const rs = gW.res.slice().sort((a, b) => gTi(b.i) - gTi(a.i) || a.i - b.i);
-  const best = gTi(rs[0].i);
-  gSheet(`<div class="gsum"><h2>Resultat</h2>
-    <div class="gsgrid">${rs.map((r, k) => { const t = gTier(r.i); return `<button class="gsc ${gTi(r.i) >= 6 ? 'hi' : ''}" style="--tc:${t[2]};--d:${((rs.length - 1 - k) * .04).toFixed(2)}s" onclick="gTapSum(${r.i})" aria-label="${esc(GORBS[r.i])}">${orbHtml(r.i, 52, 'still')}<b>${esc(GORBS[r.i])}</b><small>${t[0]}</small>${r.isNew ? '<em>NOVA</em>' : ''}</button>`; }).join('')}</div>
-    ${gLuckBar()}
+  const rs = gW.res.slice().sort((a, b) => gTi(b.i) - gTi(a.i) || b.i - a.i), [top, ...rest] = rs, best = gTi(top.i), tt = gTier(top.i), hold = [.1, .1, .2, .35, .45, .55, .75, .9, 1.1, 1.4][best];
+  const s = gSheet(`<div class="gsum g2" style="--tc:${tt[2]}">
+    <button class="gtop" onclick="gTapSum(${top.i})" aria-label="${esc(GORBS[top.i])}"><span class="gorb2">${orbHtml(top.i, 112, 'live')}</span><span class="gtn"><small>${tt[0]}</small><b>${esc(GORBS[top.i])}</b>${top.isNew ? '<em>NOVA</em>' : ''}</span></button>
+    <div class="gsgrid">${rest.map((r, k) => { const t = gTier(r.i); return `<button class="gsc ${gTi(r.i) >= 6 ? 'hi' : ''}" style="--tc:${t[2]};--d:${(gCalm() ? 0 : hold + .35 + (rest.length - 1 - k) * .06).toFixed(2)}s" onclick="gTapSum(${r.i})" aria-label="${esc(GORBS[r.i])}">${orbHtml(r.i, 50, 'still')}<b>${esc(GORBS[r.i])}</b><small>${t[0]}</small>${r.isNew ? '<em>NOVA</em>' : ''}</button>`; }).join('')}</div>
+    <div class="gsend">${gLuckBar()}
     <p class="muted gsnote">Toca una esfera per posar-la al perfil</p>
-    <div class="row"><button onclick="gClose()">Tancar</button><button onclick="gachaPull()" ${gCan() ? '' : 'disabled'}>Tirar ×1</button><button class="primary" onclick="gachaPull10()" ${gCan10() ? '' : 'disabled'}>Tirar ×10</button></div></div>`,
-    'sum', `--gh:${(rs[0].i * 47 + best * 23) % 360};--ga:${[0, 0, .08, .16, .22, .3, .38, .44, .5, .55][best]}`);
+    <div class="row"><button onclick="gClose()">Tancar</button><button onclick="gachaPull()" ${gCan() ? '' : 'disabled'}>Tirar ×1</button><button class="primary" onclick="gachaPull10()" ${gCan10() ? '' : 'disabled'}>Tirar ×10</button></div></div></div>`,
+    'sum g2', `--gh:${oHue(top.i)};--ga:${FX ? 0 : [0, 0, .08, .16, .22, .3, .38, .44, .5, .55][best]};--hd:${gCalm() ? 0 : hold}s`);
+  const f = gFxKeep(); gRise(s.querySelector('.gtop .gorb2'), f, hold); fxGo();
 }
 function gTapSum(i) { gEquip(i); toast(gs().eq === i ? `Posada: ${GORBS[i]}` : 'Esfera treta del perfil'); }
 function gEquip(i) { gs().eq = gs().eq === i ? -1 : i; save(); if (tab === 'profile') render(); }
@@ -3057,13 +3626,13 @@ function trendChart(l, f, aria) {
   const t = l.map(r => new Date(r.date + 'T00:00:00').getTime()), t0 = t[0], span = (t[t.length - 1] - t0) || 1;
   const lo = Math.min(...l.map(r => r.kg)), hi = Math.max(...l.map(r => r.kg)), vr = (hi - lo) || 1;
   const X = i => 14 + (t[i] - t0) / span * 272, Y = v => 22 + (1 - (v - lo) / vr) * 74;
-  return `<svg viewBox="0 0 300 126" width="100%" role="img" aria-label="${aria}">
+  return `<div class="scrw"><p class="chr" aria-live="polite">Ara: ${f(l[l.length - 1].kg)} kg</p><div class="scr"><svg viewBox="0 0 300 126" width="100%" role="img" aria-label="${aria}">
     <text x="2" y="${Y(hi) - 6}" class="axis">${f(hi)} kg</text><text x="2" y="${Y(lo) - 6}" class="axis">${f(lo)} kg</text>
     <line x1="2" x2="298" y1="${Y(hi)}" y2="${Y(hi)}" class="grid"/><line x1="2" x2="298" y1="${Y(lo)}" y2="${Y(lo)}" class="grid"/>
     <polyline points="${l.map((r, i) => `${X(i)},${Y(r.kg)}`).join(' ')}" fill="none" stroke="var(--accent-soft)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
     ${l.map((r, i) => `<circle cx="${X(i)}" cy="${Y(r.kg)}" r="4.5" fill="var(--accent-soft)" stroke="var(--card)" stroke-width="2"/>`).join('')}
     <text x="14" y="120" text-anchor="start" class="axis">${dmy(l[0].date)}</text>
-    <text x="286" y="120" text-anchor="end" class="axis">${dmy(l[l.length - 1].date)}</text></svg>`;
+    <text x="286" y="120" text-anchor="end" class="axis">${dmy(l[l.length - 1].date)}</text></svg>${l.map((r, i) => chDot(X(i) / 300, Y(r.kg) / 126, `${chDay(r.date)}: ${f(r.kg)} kg`)).join('')}</div></div>`;
 }
 
 // ---------- Pes corporal (un registre per dia) ----------
@@ -3179,7 +3748,7 @@ function fitParse(buf) {
 // Els camps de les vies (missatge 312) no són a la documentació de Garmin: surten del que ha trobat la comunitat
 // Tipus d'activitat: esport 1 = córrer; 10 o subesport 20 = força (gym). La resta no compta sola
 const fitType = s => isClimbFit(s) ? 'escalada' : s[5] === 1 ? 'correr' : s[5] === 10 || s[6] === 20 ? 'gym' : null;
-const hrTop = () => Math.max(190, ...S.sessions.map(s => (s.garmin || {}).max || 0));
+const hrTop = () => Math.max(190, ...S.sessions.flatMap(s => [s.garmin, ...(s.parts || []).map(p => p.garmin)]).map(g => (g || {}).max || 0));
 // Minuts a cada zona de pols: fins al 60 % del màxim, 60-70, 70-80, 80-90 i més de 90
 function hrZones(pts, top) {
   const z = [0, 0, 0, 0, 0]; pts.forEach(([t, h], i) => { const d = i + 1 < pts.length ? Math.min(60, pts[i + 1][0] - t) : 0, p = h / top; z[p < .6 ? 0 : p < .7 ? 1 : p < .8 ? 2 : p < .9 ? 3 : 4] += Math.max(0, d) / 60; });
@@ -3253,7 +3822,7 @@ async function importFit(files) {
       const buf = await f.arrayBuffer(), isZip = new Uint8Array(buf, 0, 2).join() === '80,75';
       for (const b of isZip ? await unzipFit(buf) : [buf])
         for (const s of fitSessions(b)) {
-          if (S.active && S.active.fitId === s.fitId || l.some(x => x.fitId === s.fitId) || S.sessions.some(x => x.fitId === s.fitId && (x.garmin || {}).v)) dup++; else l.push(s);
+          if (l.some(x => x.fitId === s.fitId) || (fitHit(s.fitId) || {}).ok) dup++; else l.push(s);
         }
     } catch { bad++; }
   }
@@ -3275,39 +3844,74 @@ function impGrades() {
   gClose(); impSave();
 }
 const wgStart = s => (s.fitId + FIT_EPOCH) * 1000;
-// Una sessió ja apuntada al mòbil que coincideix en hora i tipus amb la del rellotge: s'hi afegeixen les dades en lloc de duplicar-la
+// Quan s'ha obert l'app (en carregar-la i en tornar-hi): dues activitats del rellotge sense cap obertura entremig són la mateixa sessió
+const OPEN_KEY = 'escalada-obertures';
+const opens = () => { try { const l = JSON.parse(localStorage.getItem(OPEN_KEY)); return Array.isArray(l) ? l : []; } catch { return []; } };
+function openMark() { if (document.hidden) return; const n = Date.now(), l = opens().filter(t => t > n - 15 * 864e5 && t <= n); if (l.length && n - l[l.length - 1] < 5000) return; try { localStorage.setItem(OPEN_KEY, JSON.stringify([...l, n])); } catch {} }
+const openedIn = (a, b) => opens().some(t => t > a && t < b);
+// Sessió del rellotge del mateix dia a la qual s'ajunta una activitat
+function impJoin(s) {
+  const b0 = wgStart(s), b1 = b0 + Math.max(s.dur0, s.duration) * 6e4; let best = null, bd = 1 / 0;
+  S.sessions.filter(x => x.date === s.date).forEach(x => {
+    const l = partsOf(x).filter(p => p.st && p.fitId); if (!l.length || x.ph) return;
+    const pv = l.filter(p => p.st <= b0).sort((p, q) => q.en - p.en)[0], nx = l.filter(p => p.st > b0).sort((p, q) => p.st - q.st)[0];
+    [pv && [pv.en, b0], nx && [b1, nx.st]].forEach(g => { if (g && !openedIn(g[0], g[1]) && g[1] - g[0] < bd) { bd = g[1] - g[0]; best = x; } });
+  });
+  return best;
+}
+const wgPart = s => ({ k: s.type === 'escalada' ? (s.garmin.rope ? 'autos' : 'bloc') : s.type, min: s.duration, st: wgStart(s), en: wgStart(s) + Math.max(s.dur0, s.duration) * 6e4, fitId: s.fitId, garmin: s.garmin });
+const wgFree = (x, s) => partsOf(x).some(p => PT[p.k] === s.type && !p.garmin && !p.fitId);
+// Una sessió ja apuntada al mòbil que coincideix en hora i tipus amb la del rellotge: s'hi afegeixen les dades en lloc de duplicar-la (ph: durada que tenia)
 function wgTwin(s) {
   const b0 = wgStart(s), b1 = b0 + s.duration * 6e4;
-  return S.sessions.find(x => !x.fitId && (x.type === s.type || (x.split || {})[s.type]) && x.id > 1e12 && ymd(new Date(x.id)) === x.date && Math.min(b1, x.id + x.duration * 6e4) - Math.max(b0, x.id) > Math.min(s.duration, x.duration) * 3e4);
+  return S.sessions.find(x => { const du = x.ph || x.duration; return (x.ph || (!fitIds(x).length && wgFree(x, s))) && x.id > 1e12 && ymd(new Date(x.id)) === x.date && Math.min(b1, x.id + du * 6e4) - Math.max(b0, x.id) > Math.min(s.duration, du) * 3e4; });
+}
+// Posa una activitat del rellotge dins d'una sessió, sense tocar el que ja hi has apuntat. Torna la llista d'activitats
+function impAdd(o, l, s) {
+  const p = wgPart(s), own = l.find(x => !x.garmin && !x.fitId && x.k === p.k) || l.find(x => !x.garmin && !x.fitId && x.auto && PT[x.k] === PT[p.k]), tot = l.reduce((a, x) => a + x.min, 0), rope = p.k === 'autos';
+  if (o.ar && o.ar === o.rpe) o.ar = o.rpe = Math.max(1, Math.min(10, Math.round((o.rpe * tot + s.rpe * s.duration) / (tot + s.duration))));
+  if (own) { delete own.auto; Object.assign(own, p, l.length > 1 ? { min: own.min } : {}); } else { l.forEach(x => delete x.auto); l.push(p); }
+  l.sort((x, y) => (x.st || 9e15) - (y.st || 9e15));
+  if (!(o.climbs || []).some(c => c.v == null && (own || (c.style === 'autos') === rope))) o.climbs = [...(o.climbs || []), ...clone(s.climbs)];
+  o.exercises = o.exercises || [];
+  s.exercises.forEach(e => { const x = o.exercises.find(y => y.name === e.name); if (!x) o.exercises.push(clone(e)); else { x.load = Math.max(x.load || 0, e.load || 0); if (e.sets) { x.reps = Math.round(((x.sets || 0) * (x.reps || 0) + e.sets * e.reps) / ((x.sets || 0) + e.sets)); x.sets = (x.sets || 0) + e.sets; } } });
+  return l;
 }
 function impSave() {
-  const q = impQ || []; impQ = null; icuSeen(q.map(s => s.icu));
-  let l = [], more = 0;
+  const q = (impQ || []).sort((x, y) => x.fitId - y.fitId); impQ = null; icuSeen(q.map(s => s.icu));
+  const nw = new Set(); let more = 0, live = false;
   q.forEach(s => {   // els intents fallits just abans de completar el mateix grau fan que no sigui flash
     let miss = 0, last = null, tries = 0;
     s.routes.forEach(x => { if (x.c !== last) miss = 0; last = x.c;
       if (!x.ok) { miss++; tries++; return; }
       const v = wvOf(x.c); s.climbs.push({ grade: vGrade(v ?? 0), v: v ?? 0, style: x.style, result: miss ? 'noflash' : 'flash', first: false, ...(x.sec ? { sec: x.sec } : {}), ...(x.hr ? { hr: x.hr } : {}) }); miss = 0; last = null; });
     if (tries) s.garmin.tries = tries;
-    const old = S.sessions.find(x => x.fitId === s.fitId), t = old || wgTwin(s);
-    if (t) {
-      more++; t.garmin = s.garmin; t.fitId = s.fitId;
-      if (old ? t.duration === s.dur0 : !t.split) t.duration = s.duration;
-      if (s.climbs.length && (!(t.climbs || []).length || (old && t.climbs.length === s.climbs.length))) t.climbs = s.climbs;
-      if (!(t.exercises || []).length) t.exercises = s.exercises;
-    } else l.push(s);
-    ['routes', 'icu', 'auto', 'dur0'].forEach(k => delete s[k]);
+  });
+  const wait = q.filter(s => {   // primer les que ja hi són o les que coincideixen amb una sessió apuntada al mòbil
+    const h = fitHit(s.fitId); if (!h) return true;
+    if (h.ok) return false;
+    const t = h.s, one = !t.parts || t.parts.length === 1, l = partsOf(t), p = l.find(x => x.fitId === s.fitId); more++;
+    p.garmin = s.garmin; if (p.min === s.dur0) p.min = s.duration;
+    if (t.parts) putParts(t, l); else { t.garmin = s.garmin; if (t.duration === s.dur0) t.duration = s.duration; }
+    if (one && s.climbs.length && (!(t.climbs || []).length || t.climbs.length === s.climbs.length)) t.climbs = s.climbs;
+    if (one && !(t.exercises || []).length) t.exercises = s.exercises;
+    return false;
+  });
+  let left = wait, n;
+  do { n = left.length; left = left.filter(s => { const t = wgTwin(s); if (!t) return true; t.ph = t.ph || t.duration; const l = partsOf(t); if (l.length > 1 && !wgFree(t, s)) l.forEach(x => delete x.auto); putParts(t, impAdd(t, l, s)); more++; return false; }); } while (left.length && left.length < n);
+  left.forEach(s => {
+    const x = impJoin(s), a = S.active;
+    if (!x) { const o = { id: wgStart(s) + Math.floor(Math.random() * 1000), date: s.date, warmup: null, climbs: s.climbs, exercises: s.exercises, rpe: s.rpe, fatigue: s.fatigue, ar: s.rpe, pend: 1 }; S.sessions.push(putParts(o, [wgPart(s)])); nw.add(o); return; }
+    if (a && a.edit === x.id) { impAdd(a, a.parts, s); a.fits.push(s.fitId); live = true; }   // l'estàs completant ara mateix: hi apareix
+    putParts(x, impAdd(x, partsOf(x), s)); x.pend = 1; nw.add(x);
   });
   if (S.wv) { delete S.wv[-1]; delete S.wv[999]; }
-  const s = l[0];
-  if (l.length === 1 && !S.active) {   // una sola sessió nova: s'obre la pantalla d'acabar per revisar-la
-    const st = wgStart(s);
-    S.active = { id: s.id, fitId: s.fitId, date: s.date, start: st, endAt: st + s.duration * 60000, last: Date.now(), watch: true, fin: true, type: s.type, climbs: s.climbs, exercises: s.exercises, warmup: null, rpe: s.rpe, garmin: s.garmin };
-    impMsg = ''; save(); go('session'); return;
-  }
-  S.sessions.push(...l); S.sessions.sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : y.id - x.id)); save();
-  impMsg = [l.length || !more ? `${l.length} ${l.length === 1 ? 'sessió importada' : 'sessions importades'}` : '', more ? `${more} ${more === 1 ? 'sessió posada' : 'sessions posades'} al dia` : '', impMsg].filter(Boolean).join(' · ');
-  render(); toast(impMsg);
+  S.sessions.sort(bySess);
+  const ids = S.sessions.filter(s => nw.has(s)).map(s => s.id).reverse(), k = ids.length;
+  S.rev = [...(S.rev || []), ...ids.filter(i => !(S.rev || []).includes(i))]; save();
+  if (k && !S.active) { impMsg = ''; if (reviewNext()) return; }
+  impMsg = [k || !more ? `${k} ${k === 1 ? 'sessió per completar' : 'sessions per completar'}` : '', more ? `${more} ${more === 1 ? 'sessió posada' : 'sessions posades'} al dia` : '', impMsg].filter(Boolean).join(' · ');
+  render(); toast(live ? 'Activitat del rellotge afegida' : impMsg);
 }
 // ---------- Garmin automàtic: intervals.icu rep les activitats del Garmin i Climb les hi agafa en obrir-se ----------
 // La clau es guarda a part de les dades perquè no surti mai a les còpies de seguretat. { key, from: dia de connexió, seen: activitats ja mirades }
@@ -3330,7 +3934,7 @@ async function icuConnect() {
   icuBusy = false; render(); if (icu()) { icuSync(true); icuWell(true); }
 }
 function icuOff() { localStorage.removeItem(ICU_KEY); icuMsg = ''; render(); }
-const icuFree = () => !(S.active || almS || itvRun || mp || wz || document.body.classList.contains('gopen'));
+const icuFree = () => !((S.active && !S.active.edit) || almS || itvRun || mp || wz || document.body.classList.contains('gopen'));
 // ---------- Salut diària del rellotge (son, pols en repòs, passes…): S.well[dia] ----------
 const W_F = { sleepsecs: 'sl', sleepscore: 'sc', restinghr: 'rhr', hrv: 'hrv', steps: 'st', weight: 'kg', spo2: 'ox', respiration: 'rs', vo2max: 'vo', bodyfat: 'bf', avgsleepinghr: 'shr' };
 const well = () => (S.well = S.well || {});
@@ -3358,12 +3962,14 @@ const wLast = k => { for (let i = 0; i < 2; i++) { const w = well()[ymd(new Date
 const wBase = k => { const v = []; for (let i = 1; i <= 28; i++) { const w = well()[ymd(new Date(Date.now() - i * 864e5))]; if (w && w[k]) v.push(w[k]); } return v.length >= 5 ? v.reduce((a, b) => a + b, 0) / v.length : null; };
 const fmtH = h => { const m = Math.round(h * 60); return `${Math.floor(m / 60)}<small> h </small>${pad2(m % 60)}`; };
 const fmtN = n => String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g, '.');
+// Senyals de cansament d'avui: poc son, pols en repòs alt o variabilitat baixa
+const wellBad = () => { const s = wLast('sl'), h = wLast('rhr'), v = wLast('hrv'), bh = wBase('rhr'), bv = wBase('hrv'); return [s && s < 6, h && bh && h >= bh + 5, v && bv && v < bv * .85].filter(Boolean).length; };
 function viewWell() {
   const v = Object.fromEntries(['sl', 'sc', 'rhr', 'hrv', 'st', 'ox', 'rs', 'vo'].map(k => [k, wLast(k)])); if (!Object.values(v).some(Boolean)) return '';
-  const bh = wBase('rhr'), bv = wBase('hrv'), bad = [v.sl && v.sl < 6, v.rhr && bh && v.rhr >= bh + 5, v.hrv && bv && v.hrv < bv * .85].filter(Boolean).length, can = v.sl || (v.rhr && bh) || (v.hrv && bv);
+  const bh = wBase('rhr'), bv = wBase('hrv'), bad = wellBad(), can = v.sl || (v.rhr && bh) || (v.hrv && bv);
   const dif = (x, b, up) => x && b && Math.abs(x - b) >= 1 ? `<em class="tr ${(x > b) === up ? 'up' : 'dn'}">${x > b ? '▲' : '▼'} ${Math.abs(Math.round(x - b))}</em>` : '';
   // El son mana (amb les 7 últimes nits); la resta, en una fila sense marcs
-  const nit = [...Array(7)].map((_, i) => { const d = ymd(new Date(Date.now() - (6 - i) * 864e5)), h = (well()[d] || {}).sl || 0; return `<i class="${h ? '' : 'no'}"><u style="height:${h ? Math.max(10, Math.min(78, h / 9 * 78)) : 6}%;background:${h >= 7 ? '#3fd1a4' : h >= 6 ? '#f2c14e' : 'var(--accent-soft)'}"></u><small>${'dg dl dt dc dj dv ds'.split(' ')[new Date(d + 'T12:00').getDay()]}</small></i>`; }).join('');
+  const nit = [...Array(7)].map((_, i) => { const d = ymd(new Date(Date.now() - (6 - i) * 864e5)), h = (well()[d] || {}).sl || 0; return `<i class="${h ? '' : 'no'}" data-t="${chDay(d)}" data-h="${h || ''}"><u style="height:${h ? Math.max(10, Math.min(78, h / 9 * 78)) : 6}%;background:${h >= 7 ? '#3fd1a4' : h >= 6 ? '#f2c14e' : 'var(--accent-soft)'}"></u><small>${'dg dl dt dc dj dv ds'.split(' ')[new Date(d + 'T12:00').getDay()]}</small></i>`; }).join('');
   const m = [[v.rhr && Math.round(v.rhr), 'pols repòs', dif(v.rhr, bh, false)], [v.hrv && Math.round(v.hrv), 'variabilitat', dif(v.hrv, bv, true)], [v.st && fmtN(v.st), 'passes'], [v.sc && Math.round(v.sc), 'nota son'], [v.ox && `${Math.round(v.ox)}<small> %</small>`, 'oxigen'], [v.rs && String(v.rs).replace('.', ','), 'respiració'], [v.vo && Math.round(v.vo), 'VO₂ màx']].filter(x => x[0]);
   return `<div class="card wellc"><div class="cardhead"><h2>Com estàs</h2>${can ? `<span class="tag ${bad > 1 ? 'bad' : bad ? 'warn' : 'ok'}">${bad > 1 ? 'Cansat' : bad ? 'Una mica cansat' : 'Recuperat'}</span>` : ''}</div>
     ${v.sl ? `<div class="wsl"><div><b>${fmtH(v.sl)}</b><span>son</span></div><div class="wnit" aria-hidden="true">${nit}</div></div>` : ''}
@@ -3373,7 +3979,7 @@ function viewWell() {
 function chLine(title, k, B, txt, col) {
   const l = Object.entries(well()).filter(([d, w]) => { const g = ago(d); return w[k] && g >= 0 && g < B.R; }).map(([d, w]) => [d, w[k]]).sort((x, y) => x[0] < y[0] ? -1 : 1); if (l.length < 2) return '';
   const v = l.map(x => x[1]), lo = Math.min(...v), hi = Math.max(...v), g0 = ago(l[0][0]), sp = Math.max(1, g0 - ago(l[l.length - 1][0])), X = d => 8 + (g0 - ago(d)) / sp * 280, Y = x => 96 - (hi > lo ? (x - lo) / (hi - lo) : .5) * 80, w = Math.max(3, Math.min(40, 280 / l.length));
-  return chCard(title, `<svg class="chs" viewBox="0 0 296 108" role="img" aria-label="${title}: de ${txt(lo)} a ${txt(hi)}"><polyline points="${l.map(([d, x]) => `${X(d).toFixed(1)},${Y(x).toFixed(1)}`).join(' ')}" class="chl" stroke="${col}"/>${l.map(([d, x]) => `<g class="chp" data-t="${chDay(d)}: ${txt(x)}"><rect x="${(X(d) - w / 2).toFixed(1)}" y="0" width="${w.toFixed(1)}" height="108"/><circle cx="${X(d).toFixed(1)}" cy="${Y(x).toFixed(1)}" r="${l.length > 40 ? 1.5 : 3.5}" style="fill:${col}"/></g>`).join('')}</svg><div class="wkl"><span>${chDay(l[0][0])}</span><span>${chDay(l[l.length - 1][0])}</span></div>`, `Mitjana: ${txt(v.reduce((a, b) => a + b, 0) / v.length)}`);
+  return chCard(title, `<svg class="chs" viewBox="0 0 296 108" role="img" aria-label="${title}: de ${txt(lo)} a ${txt(hi)}"><polyline points="${l.map(([d, x]) => `${X(d).toFixed(1)},${Y(x).toFixed(1)}`).join(' ')}" class="chl" stroke="${col}"/>${l.map(([d, x]) => `<g class="chp" data-t="${chDay(d)}: ${txt(x)}"><rect x="${(X(d) - w / 2).toFixed(1)}" y="0" width="${w.toFixed(1)}" height="108"/><line x1="${X(d).toFixed(1)}" x2="${X(d).toFixed(1)}" y1="6" y2="102"/><circle cx="${X(d).toFixed(1)}" cy="${Y(x).toFixed(1)}" r="${l.length > 40 ? 1.5 : 3.5}" style="fill:${col}"/></g>`).join('')}</svg><div class="wkl"><span>${chDay(l[0][0])}</span><span>${chDay(l[l.length - 1][0])}</span></div>`, `Mitjana: ${txt(v.reduce((a, b) => a + b, 0) / v.length)}`);
 }
 // Efecte del son i del pols: compara els teus dies entre ells (cal un mínim de 3 dies per grup)
 const avg = l => l.reduce((a, b) => a + b, 0) / l.length;
@@ -3422,7 +4028,7 @@ async function icuSync(manual) {
       try {
         if (new Uint8Array(buf, 0, 2).join() === '31,139') buf = await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
         ss = fitSessions(buf).filter(s => s.auto && !l.some(y => y.fitId === s.fitId));   // escalada, gym i córrer
-        ss = ss.filter(s => { const o = S.sessions.find(y => y.fitId === s.fitId); return o ? !(o.garmin || {}).v : !(s.type === 'escalada' && (c.old || []).includes(x.id)); });   // les ja llegides amb totes les dades, o descartades, no tornen
+        ss = ss.filter(s => { const o = fitHit(s.fitId); return o ? !o.ok : !(s.type === 'escalada' && (c.old || []).includes(x.id)); });   // les ja llegides amb totes les dades, o descartades, no tornen
       } catch { /* fitxer il·legible: no es torna a provar */ }
       if (ss.length) ss.forEach(s => { s.icu = x.id; l.push(s); }); else icuSeen([x.id]);
     }
@@ -3456,26 +4062,28 @@ function wgStats(g, min) {
   if (g.avg) add(g.avg, 'pols mitjà'); if (g.max) add(g.max, 'pols màxim'); if (g.kcal) add(g.kcal, 'kcal'); if (g.tries) add(g.tries, g.tries === 1 ? 'intent' : 'intents');
   let spark = '';
   if (h.length > 1) { const lo = Math.min(...h), hi = Math.max(...h), vr = hi - lo || 1;
-    spark = `<svg class="hrchart" viewBox="0 0 300 46" preserveAspectRatio="none" role="img" aria-label="Pulsacions durant la sessió"><polyline points="${h.map((x, k) => `${(k / (h.length - 1) * 300).toFixed(1)},${(42 - (x - lo) / vr * 38).toFixed(1)}`).join(' ')}" fill="none" stroke="var(--accent-soft)" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`; }
+    const at = k => { const m = Math.round(k / (h.length - 1) * (min || 0)); return m >= 60 ? `${Math.floor(m / 60)} h ${pad2(m % 60)}` : `${m} min`; };
+    spark = `<div class="scrw"><p class="chr" aria-live="polite">Pols durant la sessió</p><div class="scr"><svg class="hrchart" viewBox="0 0 300 46" preserveAspectRatio="none" role="img" aria-label="Pulsacions durant la sessió"><polyline points="${h.map((x, k) => `${(k / (h.length - 1) * 300).toFixed(1)},${(42 - (x - lo) / vr * 38).toFixed(1)}`).join(' ')}" fill="none" stroke="var(--accent-soft)" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>${h.map((x, k) => chDot(k / (h.length - 1), (42 - (x - lo) / vr * 38) / 46, `${at(k)}: ${Math.round(x)} ppm`)).join('')}</div></div>`; }
   const zt = (g.z || []).reduce((a, b) => a + b, 0);
   return `${st.length ? `<div class="stats wgst">${st.join('')}</div>` : ''}${spark}${zt ? `<div class="wgz" role="img" aria-label="Zones de pols: ${g.z.map((x, i) => `zona ${i + 1}, ${Math.round(x)} min`).join('; ')}">${g.z.map((x, i) => x ? `<i style="flex:${x};background:${Z_COL[i]}"></i>` : '').join('')}</div><div class="wkl"><span>pols suau</span><span>pols fort</span></div>` : ''}`;
 }
 function garminRow(s, i) {
-  return `${wgStats(s.garmin, s.duration)}
+  const l = partsOf(s).filter(p => p.garmin);
+  return `${l.length === 1 ? wgStats(l[0].garmin, l[0].min) : l.map(p => `<details class="vdet pdet"><summary><b>${KN[p.k]}</b><small class="muted">${p.min} min${p.garmin.avg ? ` · ♥ ${p.garmin.avg}` : ''}</small>${ic('right')}</summary>${wgStats(p.garmin, p.min)}</details>`).join('')}
     <label style="margin-top:8px">Esforç</label>${slider('rpe-' + i, s.rpe || 5, `S.sessions[${i}].rpe=+this.value;save()`, 'render()')}`;
 }
 // Gràfiques del rellotge
-const wgIn = (B, f) => S.sessions.filter(s => { const g = ago(s.date); return s.garmin && g >= 0 && g < B.R && f(s); });
+const wgSegs = () => S.sessions.flatMap(s => segs(s).reverse());
+const wgIn = (B, f) => wgSegs().filter(s => { const g = ago(s.date); return s.garmin && g >= 0 && g < B.R && f(s); });
 const wgCols = (title, l, v, tip, read, col) => l.length ? chCard(title, chCols(l.slice(0, 14).reverse().map(v), l.slice(0, 14).reverse().map(s => +s.date.slice(8)), l.slice(0, 14).reverse().map(s => `${chDay(s.date)}: ${tip(s)}`), () => col), read) : '';
 function chWatch(B) {
   const sum = (l, f) => l.reduce((a, s) => a + (f(s) || 0), 0), row = (c, n, w, t) => `<div class="chrow chh" style="--mc:${c}"><b>${n}</b><span><u style="width:${w}%"></u></span><em>${t}</em></div>`;
   const z = [0, 0, 0, 0, 0]; wgIn(B, s => s.garmin.z).forEach(s => s.garmin.z.forEach((x, i) => z[i] += x)); const zt = z.reduce((a, b) => a + b, 0), zm = Math.max(...z);
   const cl = wgIn(B, s => s.type === 'escalada' && s.garmin.act), run = wgIn(B, s => s.garmin.km), gy = wgIn(B, s => s.type === 'gym' && s.garmin.reps), kg = gy.filter(s => s.garmin.kg);
-  const mn = l => sum(l, s => (s.split || {}).escalada || s.duration), es = S.sessions.filter(s => { const g = ago(s.date); return g >= 0 && g < B.R && (s.type === 'escalada' || (s.split || {}).escalada); }), rp = es.filter(isRope), bl = es.filter(s => !isRope(s));
-  const by = {}; wgIn(B, () => true).forEach(s => (s.climbs || []).forEach(c => { if (c.sec) { const k = c.grade.split(' ')[0]; (by[k] = by[k] || []).push(c); } }));
+  const mn = l => sum(l, s => s.duration);
+  const by = {}; S.sessions.filter(s => { const g = ago(s.date); return g >= 0 && g < B.R; }).forEach(s => (s.climbs || []).forEach(c => { if (c.sec) { const k = c.grade.split(' ')[0]; (by[k] = by[k] || []).push(c); } }));
   const ks = Object.keys(COLORS).filter(k => by[k]), av = (l, k) => { const v = l.filter(x => x[k]); return v.length ? v.reduce((a, x) => a + x[k], 0) / v.length : 0; }, sm = Math.max(1, ...ks.map(k => av(by[k], 'sec')));
   return (zt ? chCard('Zones de pols', `<div class="mbars">${['Molt suau', 'Suau', 'Mitjana', 'Forta', 'Màxima'].map((n, i) => row(Z_COL[i], n, z[i] / zm * 100, chMin(z[i]))).join('')}</div>`, `Fort o més: ${Math.round((z[3] + z[4]) / zt * 100)} % del temps`) : '')
-    + (rp.length ? chCard('Bloc i autos', `<div class="mbars wgc">${[['Bloc', bl, 'var(--accent-soft)'], ['Autos / corda', rp, '#5aa9ff']].map(([n, l, c]) => row(c, n, mn(l) / Math.max(mn(bl), mn(rp), 1) * 100, `${chMin(mn(l))} · ${l.length}×`)).join('')}</div>`, `Autos / corda: ${Math.round(mn(rp) / (mn(bl) + mn(rp) || 1) * 100)} % del temps`) : '')
     + wgCols('Temps escalant', cl, s => Math.round(s.garmin.act / 60 * 10) / 10, s => `${chMin(Math.round(s.garmin.act / 60))} escalant de ${chMin(s.duration)}`, cl.length ? `Escales el ${Math.round(sum(cl, s => s.garmin.act / 60) / sum(cl, s => s.duration) * 100)} % del temps` : '', 'var(--accent-soft)')
     + (ks.length ? chCard('Temps i pols per color', `<div class="mbars wgc">${ks.map(k => row(COLORS[k], k, av(by[k], 'sec') / sm * 100, `${fmtSec(av(by[k], 'sec'))}${av(by[k], 'hr') ? ` · ♥ ${Math.round(av(by[k], 'hr'))}` : ''}`)).join('')}</div>`, 'Mitjana de cada via feta') : '')
     + wgCols('Córrer', run, s => s.garmin.km, s => `${String(s.garmin.km).replace('.', ',')} km${s.garmin.pace ? ` a ${fmtPace(s.garmin.pace)} min/km` : ''}`, run.length ? `${sum(run, s => s.garmin.km).toFixed(1).replace('.', ',')} km · ${fmtPace(sum(run, s => s.duration * 60) / sum(run, s => s.garmin.km))} min/km de mitjana` : '', ACT_COL.correr)
@@ -3578,6 +4186,7 @@ window.addEventListener('hashchange', () => { if (watchIn()) go('session'); });
 // Si l'app és oberta en dos llocs alhora (pestanya i icona), l'una agafa el que desa l'altra
 window.addEventListener('storage', e => { if (e.key === KEY && e.newValue && !itvRun && !mp) { S = load(); render(); } });
 
+openMark(); document.addEventListener('visibilitychange', openMark);
 idleCheck(); dailyCopy(); watchIn();
 if (!S.testDay) { S.testDay = Math.min(26, new Date().getDate()); save(); }
 go(S.active ? 'session' : 'home');
