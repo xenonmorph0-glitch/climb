@@ -1,5 +1,5 @@
 // publica.ps1 canvia aquest número en publicar
-const CACHE = 'climb-202612282118';
+const CACHE = 'climb-202612291550';
 // Les imatges i les llibreries QR es conserven entre versions
 const IMG_CACHE = 'climb-img-1';
 

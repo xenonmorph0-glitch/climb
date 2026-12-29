@@ -1622,7 +1622,7 @@ body.almon { overflow: hidden; }
 
 /* ---------- Barra inferior: bombolla única que llisca (només transform: fluid també en mòbils lents) ---------- */
 nav#tabs::after { content: none; }
-.nb { position: absolute; left: 0; top: 0; width: 20%; height: 52px; z-index: -1; pointer-events: none; transform: translateX(calc(var(--k, 0) * 100%)); }
+.nb { position: absolute; left: 0; top: 0; width: calc(100% / 6); height: 52px; z-index: -1; pointer-events: none; transform: translateX(calc(var(--k, 0) * 100%)); }
 .nb::before { content: ''; position: absolute; left: calc(50% - 62px); top: -14px; width: 124px; height: 15px;
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 124 15' preserveAspectRatio='none'%3E%3Cpath d='M0 15C34 15 36 1 62 1S90 15 124 15Z' fill='%231a1816'/%3E%3Cpath d='M0 14.5C34 14.5 36 .5 62 .5S90 14.5 124 14.5' fill='none' stroke='%23342f2a'/%3E%3C/svg%3E") center / 100% 100% no-repeat; }
 .nb::after { content: ''; position: absolute; left: calc(50% - 21px); top: -8px; width: 42px; height: 42px; border-radius: 50%; background: var(--paper); box-shadow: 0 0 0 2px var(--accent), 0 0 16px rgba(208, 58, 35, .55); }
@@ -1915,3 +1915,20 @@ button > .ic:first-child:not(:only-child) { margin-right: 8px; }
 .scrw .chr { margin: 10px 0 4px; } .scrw .hrchart { margin-top: 0; height: 64px; }
 .wsl > div:first-child { flex: none; min-width: 128px; }
 .wnit:has(.sel) i:not(.sel) u { opacity: .45; } .wnit i.sel small { color: var(--text); font-weight: 700; }
+
+/* Menjar */
+.fdnav { display: flex; align-items: center; gap: 4px; } .fdnav b { min-width: 52px; text-align: center; font-size: 14px; }
+.fdnav button { min-height: 44px; width: 40px; padding: 0; background: none; border: 0; box-shadow: none; } .fdnav button:disabled { opacity: .25; } .fdnav button .ic { margin: 0 !important; width: 18px; height: 18px; }
+.fdno { margin: 6px 0 0; }
+.fdl { margin-top: 14px; border-top: 1px solid rgba(255, 255, 255, .07); }
+.fdl > button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 46px; padding: 8px 0; background: none; border: 0; box-shadow: none; border-radius: 0; text-align: left; font-weight: 500; }
+.fdl > button small { flex: none; width: 38px; color: var(--muted); font-variant-numeric: tabular-nums; } .fdl > button span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .fdl > button em { flex: none; font-style: normal; font-weight: 700; font-variant-numeric: tabular-nums; }
+.fded { padding: 4px 0 14px; } .fded > div:nth-child(2) { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 8px 0 12px; } .fded label { margin: 0; font-size: 12px; } .fded label input { margin-top: 4px; padding: 8px 4px; text-align: center; }
+.fdch .chbars small:empty { display: none; }
+/* Salut */
+.scene .medi { position: absolute; right: 40px; bottom: 4px; height: 112px; width: auto; }
+.fdnew textarea { width: 100%; resize: none; } .fdnew .row { margin-top: 10px; }
+.fdph { position: relative; } .fdph img { display: block; width: 100%; max-height: 240px; object-fit: cover; border-radius: 14px; margin-top: 10px; }
+.fdph button { position: absolute; right: 8px; top: 18px; width: 44px; height: 44px; padding: 0; border-radius: 50%; display: grid; place-items: center; background: rgba(20, 17, 15, .78); } .fdph button .ic { margin: 0 !important; }
+.fdoff button { display: flex; align-items: center; justify-content: space-between; width: 100%; } .fdoff button + button { margin-top: 8px; }
+.fdnew textarea { font: inherit; font-size: 16px; line-height: 1.4; } .fdnew .row .ic { margin: 0 8px 0 0 !important; }

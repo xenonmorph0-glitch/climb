@@ -78,7 +78,7 @@ const ART = {
     + '<circle cx="88" cy="62" r="13"/><circle cx="148" cy="38" r="9" style="fill:var(--accent)"/>'
     + '<circle cx="56" cy="50" r="5"/><circle cx="108" cy="182" r="5"/><circle cx="82" cy="184" r="5"/></g>',};
 const artSvg = k => `<svg class="eye art" viewBox="0 0 200 200" aria-hidden="true" fill="currentColor">${ART[k]}</svg>`;
-const BANNER_SEAL = { session: 'mtn', history: 'bars', plan: 'cal', profile: 'user' }   // icona del segell de cada capçalera;
+const BANNER_SEAL = { session: 'mtn', history: 'bars', health: 'heart', plan: 'cal', profile: 'user' }   // icona del segell de cada capçalera;
 
 // ---------- Mètriques ----------
 // Càrrega de sessió = minuts × esforç percebut (sRPE)
@@ -284,7 +284,7 @@ document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => go(b.da
 // Barra inferior: una sola bombolla (amb la seva lloma) que llisca d'una pestanya a l'altra, i la icona nova es dibuixa a sobre
 $('tabs').insertAdjacentHTML('afterbegin', '<i class="nb" aria-hidden="true"></i>');
 document.querySelectorAll('#tabs svg > *').forEach(e => e.setAttribute('pathLength', 1));
-const TAB_ORDER = ['home', 'session', 'timer', 'history', 'plan', 'profile'];
+const TAB_ORDER = ['home', 'session', 'timer', 'history', 'health', 'plan', 'profile'];
 // Animació d'entrada: només en canviar de pestanya (render() també es crida en desar o editar dades)
 function animateIn(dir) {
   const v = $('view'), t = document.querySelector('.ttl');
@@ -320,7 +320,7 @@ function go(t) {
   const navT = t === 'timer' ? 'session' : t;
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === navT));
   { const bs = [...document.querySelectorAll('#tabs button')]; $('tabs').style.setProperty('--k', bs.findIndex(b => b.dataset.tab === navT)); }
-  $('title').textContent = { home: 'Inici', session: 'Sessió', timer: 'Temporitzador', history: 'Historial', plan: 'Pla d\'entrenament', profile: 'Perfil' }[t];
+  $('title').textContent = { home: 'Inici', session: 'Sessió', timer: 'Temporitzador', history: 'Historial', health: 'Salut', plan: 'Pla d\'entrenament', profile: 'Perfil' }[t];
   render();
   if (!same) animateIn(dir);
 }
@@ -338,6 +338,9 @@ function banner() {
   } else if (tab === 'history') {
     const all = acts(0, 1e6), n = all.length; label = 'Total'; big = `${n} ${n === 1 ? 'entreno' : 'entrenos'}`; sub = n ? `${Math.round(actSum(all).min / 60)} h entrenades` : '';
     if (calOpen) { const d = new Date(calOpen + 'T00:00:00'); label = 'Dia'; big = `${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3).toLowerCase()}`; sub = `${d.getFullYear()}`; }
+  } else if (tab === 'health') {
+    const f = foodSum(today()), sl = wLast('sl'), h = sl ? fmtH(sl).replace(/<[^>]+>/g, '') : '';
+    label = 'Avui'; big = f ? `${fmtN(f.kcal)} kcal` : h || 'Salut'; sub = f ? h && `${h} de son` : h ? 'de son' : '';
   } else if (tab === 'plan') {
     const st = streakStats(), n = DAY_NAMES.reduce((a, _, i) => a + planDay(i).length, 0);
     label = 'Setmana'; big = `${st.planned}/7 dies`; sub = n ? `${n} exercicis` : '';
@@ -355,6 +358,7 @@ function banner() {
       : tab === 'session' && !S.active && picking ? `<div class="scene" aria-hidden="true"><svg class="ring" viewBox="0 0 200 200">${RING}</svg><img class="fist" src="art/puny.png" alt=""></div>`
       : tab === 'session' ? `<div class="scene" aria-hidden="true"><svg class="ring" viewBox="0 0 200 200">${RING}</svg><img class="sun" src="sol.png" alt=""><img class="mtn" src="muntanya.png" alt=""></div>`
       : tab === 'history' ? `<div class="scene" aria-hidden="true"><svg class="ring" viewBox="0 0 200 200">${RING}</svg><img class="cloud" src="nuvol.png" alt=""><img class="column" src="columna.png" alt=""></div>`
+      : tab === 'health' ? `<div class="scene" aria-hidden="true"><svg class="ring" viewBox="0 0 200 200">${RING}</svg><img class="medi" src="art/meditacio.png" alt=""></div>`
       : tab === 'plan' ? `<div class="scene" aria-hidden="true"><svg class="ring" viewBox="0 0 200 200">${RING}</svg><img class="torii" src="torii.png" alt=""></div>`
       : artSvg(tab)}
     <div class="date">${label}</div><div class="big">${esc(big)}</div>${sub ? `<p class="sub">${esc(sub)}</p>` : ''}${subHtml}<span class="hanko" aria-hidden="true">${ic(BANNER_SEAL[tab])}</span></div>`;
@@ -395,7 +399,7 @@ function resetControls(root) {
 let lastTab = null;
 function render() {
   clearInterval(ticker);
-  const v = $('view'), html = banner() + { home: viewHome, session: viewSession, timer: viewItv, history: viewHistory, plan: viewPlan, profile: viewProfile }[tab]();
+  const v = $('view'), html = banner() + { home: viewHome, session: viewSession, timer: viewItv, history: viewHistory, health: viewHealth, plan: viewPlan, profile: viewProfile }[tab]();
   if (lastTab === tab && v.children.length) {
     const tpl = document.createElement('div'); tpl.innerHTML = html; cardArt(tpl);
     morph(v, tpl); resetControls(v);
@@ -440,7 +444,7 @@ function viewHome() {
       return `<div class="dti">${items.map(i => `<button class="${doneToday(i) ? 'ok' : ''}" aria-label="${esc(i)}${doneToday(i) ? ', fet' : ''}" data-n="${esc(i)}" onclick="dtiName(this)">${EXIMG[i] ? exIcon(i) : ic(isHomeEx(i) ? 'home' : isClimbEx(i) ? 'bloc' : 'star')}${doneToday(i) ? ic('check') : injRisk(i) ? warnI() : ''}</button>`).join('')}</div><p class="dtn" aria-live="polite"></p>`;
     })() : `<button class="small" onclick="go('plan')">+ Afegir al pla</button>`}
   </div>
-  ${viewWell()}${viewFocus()}
+  ${viewFocus()}
   ${injList().map(j => `<div class="card day"><h2>Rehab · ${injName(j)}</h2>
     ${phaseBar(j.phase)}
     <p class="muted" style="margin:8px 0">Fase ${j.phase}/${REHAB.length} · ${injChecks(j).length}/${REHAB[j.phase - 1].ex.length} fets</p>
@@ -1051,6 +1055,9 @@ function segPick(key, opts, val) {
 // Icones de línia per a estil i resultat de la via
 const BOLT = 'M13 2L5 14H11L10 22L19 9H13Z';
 const IC = {
+  heart: '<path d="M12 20C5 15.5 3 12 3 8.8A4.6 4.6 0 0 1 12 7a4.6 4.6 0 0 1 9 1.8C21 12 19 15.5 12 20Z"/>',
+  cam: '<path d="M3 8.5h4L8.8 6h6.4L17 8.5h4V19H3Z"/><circle cx="12" cy="13.3" r="3.3"/>',
+  img: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M4 16.5l4.5-4.5 3.5 3.5 3-3 5 4.5"/><circle cx="15.5" cy="9" r="1.2"/>',
   bloc: '<path d="M3 19L5.5 9L11 5L17 7L21 14L19 19Z"/><path d="M11 5L12 12L17 7M12 12L19 19"/>',
   autos: '<path d="M12 3V6"/><rect x="7" y="6" width="10" height="15" rx="5"/><path d="M7 13H11"/>',
   flash: `<path d="${BOLT}"/>`,
@@ -1345,7 +1352,7 @@ let chS = null, chRaf = 0;   // gest en curs: { tr, pts, x0, y0, x, y, on, id, t
 const chBox = m => m.closest('.scrw') || m.closest('.chc');
 function chShow(m) {
   const w = m.closest('.wsl');
-  if (w) { const d = w.firstElementChild; d.children[0].innerHTML = m.dataset.h ? fmtH(+m.dataset.h) : '—'; d.children[1].textContent = m.dataset.t; w.querySelectorAll('.sel').forEach(x => x.classList.remove('sel')); m.classList.add('sel'); return; }
+  if (w) { const d = w.firstElementChild; d.children[0].innerHTML = m.dataset.v || (m.dataset.h ? fmtH(+m.dataset.h) : '—'); d.children[1].textContent = m.dataset.t; w.querySelectorAll('.sel').forEach(x => x.classList.remove('sel')); m.classList.add('sel'); return; }
   const c = chBox(m), r = c && c.querySelector('.chr'); if (!r) return;
   if (!r.style.minHeight) r.style.minHeight = r.getBoundingClientRect().height + 'px';   // la targeta no canvia d'alçada en llegir-la
   c.querySelectorAll('[data-t].sel').forEach(x => { if (x !== m) x.classList.remove('sel'); });
@@ -1401,7 +1408,7 @@ function viewCharts() {
   const B = chBuckets(), all = acts(0, B.R * 2).map(a => ({ ...a, g: ago(a.date) })), A = all.filter(a => a.g < B.R), Q = all.filter(a => a.g >= B.R);
   const seg = `<div class="seg chrange">${[[30, '30 dies'], [91, '3 mesos'], [366, '1 any']].map(([v, n]) => `<button class="${chR === v ? 'on' : ''}" aria-pressed="${chR === v}" onclick="chR=${v};render()">${n}</button>`).join('')}</div>`;
   if (!A.length) return seg + `<div class="card"><div class="empty">${eyeSvg()}Encara no hi ha entrenaments</div></div>` + viewProgress();
-  return chYear() + seg + chEvo(A, Q, B) + chAcum(A, Q, B) + chEffect(B) + chHeat() + chCard('Mapa del cos', bodyMap(A)) + chRadar(A, Q) + chMuscRows(A, B) + chDonut(A) + chWeekday(A, B) + chIntens(A) + chBalance() + chScatter(A) + chHr() + chWatch(B) + chWell(B) + chFeel() + chFocus(B) + chFatigue() + chPain(B) + chSleep() + chHang(B) + chStretch(B) + chHome(B) + chReps() + chTests() + chRecords() + viewProgress();
+  return chYear() + seg + chEvo(A, Q, B) + chAcum(A, Q, B) + chHeat() + chCard('Mapa del cos', bodyMap(A)) + chRadar(A, Q) + chMuscRows(A, B) + chDonut(A) + chWeekday(A, B) + chIntens(A) + chBalance() + chScatter(A) + chHr() + chWatch(B) + chFeel() + chFocus(B) + chFatigue() + chPain(B) + chHang(B) + chStretch(B) + chHome(B) + chReps() + chTests() + chRecords() + viewProgress();
 }
 // 1. Evolució: esforç, temps, entrenos (apilats per activitat) o intensitat
 function chEvo(A, Q, B) {
@@ -2634,6 +2641,7 @@ function viewProfileSummary() {
   </div>
   ${viewTestCard()}
   ${viewGarmin()}
+  ${viewFoodSet()}
   ${PROFILE_EXTRA ? viewInjuries() + viewFingers() + viewWeight() + viewRecovery() + viewRemind() : ''}
   ${viewInstall()}
   <div class="card">
@@ -2659,7 +2667,12 @@ function testWin() {
 }
 const testDone = w => tests().some(t => ago(t.date) - ago(w.from) <= 7 && t.date <= w.to);   // fet durant la finestra o la setmana d'abans
 const testDue = () => { const w = testWin(); return today() >= w.from && today() <= w.to; };
-const testLeft = () => { const n = -ago(testWin().to) + 1; return n === 1 ? 'Últim dia' : `Queden ${n} dies`; };
+// Si la finestra ha passat sense fer-lo, queda pendent (a l'inici i al perfil) fins que el facis
+const testLate = () => {
+  if (testDue()) return false; const [y, m, d] = testWin().from.split('-').map(Number), p = ymd(new Date(y, m - 2, d));
+  return p < today() && !tests().some(t => ago(t.date) - ago(p) <= 7);
+};
+const testLeft = () => { if (!testDue()) return 'Pendent'; const n = -ago(testWin().to) + 1; return n === 1 ? 'Últim dia' : `Queden ${n} dies`; };
 function openTest() { testOpen = testOpen || {}; go('profile'); scrollTo(0, 0); }
 function closeTest() { tswOff(); testOpen = null; render(); scrollTo(0, 0); }
 function testSet(k, v) { testOpen[k] = Math.max(0, Math.min(999, Math.round(+v || 0))); render(); }
@@ -2698,14 +2711,14 @@ const testRows = () => { const l = tests().slice().sort(byDate).slice(-12);
     return `<div class="chrow" style="--mc:${t.c}"><b>${t.n.replace(/ màxim.*/, '')}</b><span class="chmini tall">${v.map((x, i) => `<i data-t="${t.n}, ${chDay(p[i].date)}: ${x} ${t.u}"><u style="height:${Math.max(6, x / Math.max(...v) * 100).toFixed(0)}%"></u></i>`).join('')}</span><em>${v[n - 1]} ${t.u}${d ? `<small class="tr ${d > 0 ? 'up' : 'dn'}">${d > 0 ? '+' : '−'}${Math.abs(d)}</small>` : ''}</em></div>`; }).join(''); };
 const chTests = () => tests().length ? chCard('Test mensual', testRows(), `Últim: ${chDay(tests().slice().sort(byDate).pop().date)}`) : '';
 function viewTestCard() {
-  const w = testWin(), due = testDue(), ok = notifSupported() && Notification.permission === 'granted' && S.testNotif;
+  const w = testWin(), due = testDue() || testLate(), ok = notifSupported() && Notification.permission === 'granted' && S.testNotif;
   return `<div class="card chc tcard${due ? ' due' : ''}"><div class="cardhead"><h2>Test mensual</h2>${due ? `<span class="tag warn">${testLeft()}</span>` : ''}</div>
     ${tests().length ? `<p class="chr">${due ? 'Ja toca' : `Pròxim: del ${chDay(w.from)} al ${chDay(w.to)}`}</p>${testRows()}` : `<ul class="plist">${TESTS.map(t => `<li><img src="exercicis/${t.img}" alt=""><span><b>${t.n}</b><small>${t.s}</small></span></li>`).join('')}</ul>${due ? '' : `<p class="muted">Pròxim: del ${chDay(w.from)} al ${chDay(w.to)}</p>`}`}
     <button class="${due ? 'primary' : ''}" style="width:100%;margin-top:12px" onclick="openTest()">Fer el test</button>
     <div class="tset"><label for="tday">Comença el dia</label><select id="tday" onchange="S.testDay=+this.value;save();testSync();render()">${[...Array(26)].map((_, i) => `<option ${i + 1 === S.testDay ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></div>
     <div class="padd"><button aria-pressed="${ok}" onclick="testNotifTog()">${ok ? ic('check') + 'Avís activat' : 'Avisa\'m'}</button><button onclick="testIcs()">Al calendari</button></div></div>`;
 }
-const testHome = () => testDue() ? `<div class="card thome"><b>Test mensual</b><p>${testLeft()}</p><div class="thi" aria-hidden="true">${TESTS.map(t => `<img src="exercicis/${t.img}" alt="">`).join('')}</div><button onclick="openTest()">Fer el test ${ic('next')}</button></div>` : '';
+const testHome = () => testDue() || testLate() ? `<div class="card thome"><b>Test mensual</b><p>${testLeft()}</p><div class="thi" aria-hidden="true">${TESTS.map(t => `<img src="exercicis/${t.img}" alt="">`).join('')}</div><button onclick="openTest()">Fer el test ${ic('next')}</button></div>` : '';
 // Avisos: amb l'app oberta, un per dia; amb l'app tancada, el navegador desperta sw.js de tant en tant (només Android amb l'app instal·lada)
 async function testNotifTog() {
   if (S.testNotif && notifSupported() && Notification.permission === 'granted') { S.testNotif = false; save(); testSync(); return render(); }
@@ -3936,7 +3949,7 @@ async function icuConnect() {
 function icuOff() { localStorage.removeItem(ICU_KEY); icuMsg = ''; render(); }
 const icuFree = () => !((S.active && !S.active.edit) || almS || itvRun || mp || wz || document.body.classList.contains('gopen'));
 // ---------- Salut diària del rellotge (son, pols en repòs, passes…): S.well[dia] ----------
-const W_F = { sleepsecs: 'sl', sleepscore: 'sc', restinghr: 'rhr', hrv: 'hrv', steps: 'st', weight: 'kg', spo2: 'ox', respiration: 'rs', vo2max: 'vo', bodyfat: 'bf', avgsleepinghr: 'shr' };
+const W_F = { sleepsecs: 'sl', sleepscore: 'sc', restinghr: 'rhr', hrv: 'hrv', steps: 'st', weight: 'kg', spo2: 'ox', respiration: 'rs', vo2max: 'vo', bodyfat: 'bf', avgsleepinghr: 'shr', bodybatterymax: 'bb', bodybatterymin: 'bbn', garminstressavg: 'str', stressavg: 'str', avgstress: 'str', stress: 'str' };
 const well = () => (S.well = S.well || {});
 // Nota de son (1-5) a partir de les hores i, si n'hi ha, de la puntuació del rellotge
 const sleepRate = w => w.sc ? Math.max(1, Math.min(5, Math.round(w.sc / 20))) : w.sl < 5 ? 1 : w.sl < 6 ? 2 : w.sl < 7 ? 3 : w.sl < 8 ? 4 : 5;
@@ -3945,15 +3958,15 @@ async function icuWell(manual) {
   const c = icu(); if (!c || wellBusy || !navigator.onLine || (!manual && Date.now() - wellT < 5 * 60e3)) return 0;
   wellBusy = true; wellT = Date.now(); let n = 0;
   try {
-    const from = ymd(new Date(Date.now() - (Object.keys(well()).length ? 10 : 90) * 864e5)), l = await (await icuGet(c.key, `athlete/0/wellness?oldest=${from}&newest=${today()}`)).json(), W = well();
+    const from = ymd(new Date(Date.now() - (Object.keys(well()).length && !manual ? 10 : 90) * 864e5)), l = await (await icuGet(c.key, `athlete/0/wellness?oldest=${from}&newest=${today()}`)).json(), W = well();
     for (const x of l) {
       if (!/^\d{4}-\d\d-\d\d$/.test(x.id)) continue;
-      const w = {}; Object.entries(x).forEach(([k, v]) => { const f = W_F[k.toLowerCase()]; if (f && typeof v === 'number' && v > 0) w[f] = f === 'sl' ? +(v / 3600).toFixed(2) : +v.toFixed(1); });
+      const w = {}; Object.entries(x).forEach(([k, v]) => { const f = W_F[k.toLowerCase()]; if (f && typeof v === 'number' && v > 0 && !(k === 'stress' && v <= 4)) w[f] = f === 'sl' ? +(v / 3600).toFixed(2) : +v.toFixed(1); });
       if (!Object.keys(w).length || JSON.stringify(w) === JSON.stringify(W[x.id])) continue;
       W[x.id] = w; n++;
       if (w.sl || w.sc) { let q = recs().find(y => y.date === x.id); if (!q) recs().push(q = { date: x.id }); if (!q.sleep || q.auto) { q.sleep = sleepRate(w); q.auto = true; } }
     }
-    if (n) { recs().sort(byDate); save(); if (!itvRun && !mp && !wz && !almS && (tab === 'home' || tab === 'history')) render(); }
+    if (n) { recs().sort(byDate); save(); if (!itvRun && !mp && !wz && !almS && (tab === 'home' || tab === 'health')) render(); }
   } catch { /* sense connexió o el servei no en té: es torna a provar més tard */ }
   wellBusy = false; return n;
 }
@@ -3965,15 +3978,15 @@ const fmtN = n => String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g, '.');
 // Senyals de cansament d'avui: poc son, pols en repòs alt o variabilitat baixa
 const wellBad = () => { const s = wLast('sl'), h = wLast('rhr'), v = wLast('hrv'), bh = wBase('rhr'), bv = wBase('hrv'); return [s && s < 6, h && bh && h >= bh + 5, v && bv && v < bv * .85].filter(Boolean).length; };
 function viewWell() {
-  const v = Object.fromEntries(['sl', 'sc', 'rhr', 'hrv', 'st', 'ox', 'rs', 'vo'].map(k => [k, wLast(k)])); if (!Object.values(v).some(Boolean)) return '';
+  const v = Object.fromEntries(['sl', 'sc', 'rhr', 'hrv', 'st', 'ox', 'rs', 'vo', 'str', 'bb', 'shr'].map(k => [k, wLast(k)])); if (!Object.values(v).some(Boolean)) return '';
   const bh = wBase('rhr'), bv = wBase('hrv'), bad = wellBad(), can = v.sl || (v.rhr && bh) || (v.hrv && bv);
   const dif = (x, b, up) => x && b && Math.abs(x - b) >= 1 ? `<em class="tr ${(x > b) === up ? 'up' : 'dn'}">${x > b ? '▲' : '▼'} ${Math.abs(Math.round(x - b))}</em>` : '';
   // El son mana (amb les 7 últimes nits); la resta, en una fila sense marcs
   const nit = [...Array(7)].map((_, i) => { const d = ymd(new Date(Date.now() - (6 - i) * 864e5)), h = (well()[d] || {}).sl || 0; return `<i class="${h ? '' : 'no'}" data-t="${chDay(d)}" data-h="${h || ''}"><u style="height:${h ? Math.max(10, Math.min(78, h / 9 * 78)) : 6}%;background:${h >= 7 ? '#3fd1a4' : h >= 6 ? '#f2c14e' : 'var(--accent-soft)'}"></u><small>${'dg dl dt dc dj dv ds'.split(' ')[new Date(d + 'T12:00').getDay()]}</small></i>`; }).join('');
-  const m = [[v.rhr && Math.round(v.rhr), 'pols repòs', dif(v.rhr, bh, false)], [v.hrv && Math.round(v.hrv), 'variabilitat', dif(v.hrv, bv, true)], [v.st && fmtN(v.st), 'passes'], [v.sc && Math.round(v.sc), 'nota son'], [v.ox && `${Math.round(v.ox)}<small> %</small>`, 'oxigen'], [v.rs && String(v.rs).replace('.', ','), 'respiració'], [v.vo && Math.round(v.vo), 'VO₂ màx']].filter(x => x[0]);
+  const m = [[v.rhr && Math.round(v.rhr), 'pols repòs', dif(v.rhr, bh, false)], [v.hrv && Math.round(v.hrv), 'variabilitat', dif(v.hrv, bv, true)], [v.st && fmtN(v.st), 'passes'], [v.sc && Math.round(v.sc), 'nota son'], [v.ox && `${Math.round(v.ox)}<small> %</small>`, 'oxigen'], [v.rs && String(v.rs).replace('.', ','), 'respiració'], [v.str && Math.round(v.str), 'estrès'], [v.bb && Math.round(v.bb), 'body battery'], [v.shr && Math.round(v.shr), 'pols dormint'], [v.vo && Math.round(v.vo), 'VO₂ màx']].filter(x => x[0]);
   return `<div class="card wellc"><div class="cardhead"><h2>Com estàs</h2>${can ? `<span class="tag ${bad > 1 ? 'bad' : bad ? 'warn' : 'ok'}">${bad > 1 ? 'Cansat' : bad ? 'Una mica cansat' : 'Recuperat'}</span>` : ''}</div>
     ${v.sl ? `<div class="wsl"><div><b>${fmtH(v.sl)}</b><span>son</span></div><div class="wnit" aria-hidden="true">${nit}</div></div>` : ''}
-    ${m.length ? `<div class="wmt" style="--n:${m.length > 4 ? Math.ceil(m.length / 2) : m.length}">${m.map(([x, n, d = '']) => `<div><b>${x}</b><span>${n}</span>${d}</div>`).join('')}</div>` : ''}</div>`;
+    ${m.length ? `<div class="wmt" style="--n:${m.length > 4 ? Math.min(4, Math.ceil(m.length / 2)) : m.length}">${m.map(([x, n, d = '']) => `<div><b>${x}</b><span>${n}</span>${d}</div>`).join('')}</div>` : ''}</div>`;
 }
 // Gràfiques de salut: una corba per dada, dins del període triat
 function chLine(title, k, B, txt, col) {
@@ -4008,9 +4021,10 @@ function chEffect(B) {
   return h;
 }
 function chWell(B) {
-  return ''
-    + chLine('Nota del son', 'sc', B, x => `${Math.round(x)}`, '#3fd1a4') + chLine('Pols en repòs', 'rhr', B, x => `${Math.round(x)} ppm`, 'var(--accent-soft)') + chLine('Variabilitat del pols', 'hrv', B, x => `${Math.round(x)} ms`, '#a46ad6') + chLine('Passes', 'st', B, x => fmtN(x), '#5aa9ff')
-    + chLine('Oxigen en sang', 'ox', B, x => `${Math.round(x)} %`, '#5aa9ff') + chLine('Respiració', 'rs', B, x => `${x.toFixed(1)} per min`, '#3fd1a4') + chLine('VO₂ màx', 'vo', B, x => x.toFixed(1).replace('.', ','), '#f2c14e') + chLine('Pes', 'kg', B, x => `${x.toFixed(1).replace('.', ',')} kg`, '#e8913c');
+  const n = x => `${Math.round(x)}`;
+  return chLine('Son', 'sl', B, x => fmtH(x).replace(/<[^>]+>/g, ''), '#3fd1a4') + chLine('Estrès', 'str', B, n, '#e8913c') + chLine('Body battery', 'bb', B, n, '#5aa9ff')
+    + chLine('Nota del son', 'sc', B, x => `${Math.round(x)}`, '#3fd1a4') + chLine('Pols en repòs', 'rhr', B, x => `${Math.round(x)} ppm`, 'var(--accent-soft)') + chLine('Pols dormint', 'shr', B, x => `${Math.round(x)} ppm`, '#e8913c') + chLine('Variabilitat del pols', 'hrv', B, x => `${Math.round(x)} ms`, '#a46ad6') + chLine('Passes', 'st', B, x => fmtN(x), '#5aa9ff')
+    + chLine('Oxigen en sang', 'ox', B, x => `${Math.round(x)} %`, '#5aa9ff') + chLine('Respiració', 'rs', B, x => `${x.toFixed(1)} per min`, '#3fd1a4') + chLine('VO₂ màx', 'vo', B, x => x.toFixed(1).replace('.', ','), '#f2c14e') + chLine('Pes', 'kg', B, x => `${x.toFixed(1).replace('.', ',')} kg`, '#e8913c') + chLine('Greix corporal', 'bf', B, x => `${x.toFixed(1).replace('.', ',')} %`, '#f2c14e');
 }
 async function icuSync(manual) {
   const c = icu(); if (!c || icuBusy || !icuFree() || (!manual && Date.now() - icuT < 5 * 60e3) || !navigator.onLine) return;
@@ -4049,6 +4063,155 @@ function viewGarmin() {
     <input id="fitfile" type="file" accept=".fit,.zip" multiple style="display:none" onchange="importFit(this.files)">
     ${impMsg ? `<p class="imp">${impMsg}</p>` : ''}
   </div>`;
+}
+// ---------- Menjar: el xat de Claude apunta els àpats a un repositori privat de GitHub (un fitxer per dia) i Climb els hi agafa ----------
+// La clau es guarda a part de les dades, com la del rellotge. S.food[dia] = { sha, l: [{ h, n, kcal, p, c, g }] }
+const FD_KEY = 'climb-menjar', FD_REPO = `${/^([\w-]+)\.github\.io$/.exec(location.hostname)?.[1] || 'xenonmorph0-glitch'}/climb-menjar`;
+const FD_N = { kcal: ['kcal', 'kcal'], p: ['proteïna', 'g'], c: ['hidrats', 'g'], g: ['greix', 'g'] }, FD_F = { kcal: 'kcal', p: 'proteina', c: 'hidrats', g: 'greix' };
+let fdBusy = false, fdT = 0, fdMsg = '', fdBack = 0, fdEd = null;   // fdBack: dies enrere a la targeta; fdEd: àpat que s'està corregint { d, i, v }
+const fdKey = () => { try { return localStorage.getItem(FD_KEY) || ''; } catch { return ''; } };
+const food = () => (S.food = S.food && typeof S.food === 'object' ? S.food : {});
+const foodSum = d => { const l = (food()[d] || {}).l || []; return l.length ? l.reduce((a, x) => ({ kcal: a.kcal + x.kcal, p: a.p + x.p, c: a.c + x.c, g: a.g + x.g }), { kcal: 0, p: 0, c: 0, g: 0 }) : null; };
+async function fdApi(key, path, opt = {}) {
+  const res = await fetch(`https://api.github.com/repos/${FD_REPO}${path}`, { ...opt, headers: { Authorization: 'Bearer ' + key, Accept: 'application/vnd.github+json' }, cache: 'no-store' });
+  if (!res.ok) throw Object.assign(new Error('github'), { st: res.status });
+  return res.json();
+}
+const fdErr = e => e.st === 401 ? 'La clau no és vàlida o ha caducat' : e.st === 403 ? 'La clau no té permís' : e.st === 404 ? 'No es troba el repositori climb-menjar' : e.st === 409 || e.st === 422 ? 'Havia canviat: torna-ho a provar' : 'No s\'ha pogut connectar';
+const fdDec = t => new TextDecoder().decode(Uint8Array.from(atob(t.replace(/\s/g, '')), c => c.charCodeAt(0)));
+const fdEnc = t => { let s = ''; new TextEncoder().encode(t).forEach(b => { s += String.fromCharCode(b); }); return btoa(s); };
+// El que escriu el xat no es dona mai per bo: noms curts i xifres dins d'uns límits
+function fdParse(t) {
+  const j = JSON.parse(t), l = Array.isArray(j) ? j : j && j.apats, n = (v, m) => Math.max(0, Math.min(m, Math.round(+v || 0)));
+  if (!Array.isArray(l)) throw new Error('format');
+  return l.filter(x => x && typeof x === 'object').slice(0, 40).map(x => ({ h: /^\d\d:\d\d$/.test(x.hora) ? x.hora : '', n: String(x.nom || 'Àpat').slice(0, 80), kcal: n(x.kcal, 9999), p: n(x.proteina, 999), c: n(x.hidrats, 999), g: n(x.greix, 999) }));
+}
+async function foodSync(manual) {
+  const key = fdKey(); if (!key || fdBusy || fdEd || !navigator.onLine || (!manual && Date.now() - fdT < (fdFast > Date.now() ? 15e3 : 5 * 60e3))) return;
+  fdBusy = true; fdT = Date.now(); if (manual) { fdMsg = 'Mirant…'; render(); }
+  let n = 0, bad = 0, err = '';
+  try {
+    let dir; try { dir = await fdApi(key, '/contents/dies'); } catch (e) { if (e.st !== 404) throw e; await fdApi(key, ''); dir = []; }   // encara no hi ha cap dia, però el repositori hi és
+    const F = food(), fs = dir.map(f => ({ d: (/^(\d{4}-\d\d-\d\d)\.json$/.exec(f.name) || [])[1], sha: f.sha })).filter(f => f.d), have = new Set(fs.map(f => f.d));
+    Object.keys(F).forEach(d => { if (!have.has(d)) { delete F[d]; n++; } });
+    const todo = fs.filter(f => !F[f.d] || F[f.d].sha !== f.sha);
+    for (let i = 0; i < todo.length; i += 6) await Promise.all(todo.slice(i, i + 6).map(async f => {
+      const r = await fdApi(key, `/contents/dies/${f.d}.json`); let l; try { l = fdParse(fdDec(r.content)); } catch { bad++; return; }
+      F[f.d] = { sha: r.sha, l }; n++;
+    }));
+  } catch (e) { err = fdErr(e); }
+  fdBusy = false; if (n) save();
+  fdMsg = err || (bad ? `${bad} ${bad === 1 ? 'dia no es pot llegir' : 'dies no es poden llegir'}` : manual ? 'Al dia' : '');
+  if (manual || (n && !itvRun && !mp && !wz && !almS && !testOpen && (tab === 'home' || tab === 'health'))) render();
+}
+async function foodConnect() {
+  const key = $('fdkey').value.trim(); if (!key || fdBusy) return;
+  if (!/^[\x21-\x7e]+$/.test(key)) { fdMsg = 'La clau no és vàlida'; return render(); }
+  fdBusy = true; fdMsg = 'Connectant…'; render();
+  try { await fdApi(key, ''); localStorage.setItem(FD_KEY, key); fdMsg = ''; } catch (e) { fdMsg = fdErr(e); }
+  fdBusy = false; render(); if (fdKey()) foodSync(true);
+}
+function foodOff() { localStorage.removeItem(FD_KEY); fdMsg = ''; render(); }
+const FD_TXT = () => `Porta el registre del que menjo. Quan et digui què he menjat, o te n'enviï una foto, estima'n les calories, la proteïna, els hidrats i el greix, i desa-ho amb el connector de GitHub.
+
+On: repositori privat ${FD_REPO}, un fitxer per dia: dies/AAAA-MM-DD.json (dia i hora d'Espanya).
+Si el fitxer del dia ja existeix, llegeix-lo abans i conserva tots els àpats que hi ha; si no, crea'l. No toquis cap altre fitxer ni cap altre repositori.
+
+Format exacte, amb números enters (kcal, i grams per a la resta):
+{"apats":[{"hora":"14:30","nom":"Arròs amb pollastre","kcal":650,"proteina":40,"hidrats":80,"greix":15}]}
+
+Un element per àpat, amb el nom curt. Pregunta'm les quantitats només si canvien molt el resultat. Si et demano corregir o esborrar un àpat, canvia'l al fitxer. Respon en una línia: què has apuntat i el total del dia. Si no ho has pogut desar, digues-m'ho.`;
+async function foodCopy() { try { await navigator.clipboard.writeText(FD_TXT()); toast('Instruccions copiades'); } catch { toast('No s\'ha pogut copiar'); } }
+// Foto i text cap al xat de Claude: el menú de compartir del mòbil ho obre a la seva app, amb les instruccions al darrere
+let fdNew = { t: '', f: null, u: '' }, fdFast = 0;   // fdFast: fins quan es mira sovint si ja ha arribat l'àpat
+async function fdPic(file) {
+  if (!file) return;
+  try {   // es redueix i es torna a desar: així pesa poc i no porta la ubicació
+    const b = await createImageBitmap(file, { imageOrientation: 'from-image' }), k = Math.min(1, 1568 / Math.max(b.width, b.height)), c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(b.width * k)); c.height = Math.max(1, Math.round(b.height * k)); c.getContext('2d').drawImage(b, 0, 0, c.width, c.height); if (b.close) b.close();
+    const bl = await new Promise(r => c.toBlob(r, 'image/jpeg', .86)); if (!bl) throw new Error('foto');
+    fdPicOff(true); fdNew.f = new File([bl], 'menjar.jpg', { type: 'image/jpeg' }); fdNew.u = URL.createObjectURL(bl); render();
+  } catch { toast('No s\'ha pogut llegir la foto'); }
+}
+function fdPicOff(quiet) { if (fdNew.u) URL.revokeObjectURL(fdNew.u); fdNew.f = null; fdNew.u = ''; if (!quiet) render(); }
+const fdMsgTxt = () => { const n = new Date(), t = fdNew.t.trim(); return `He menjat (${dmy(today())}, ${pad2(n.getHours())}:${pad2(n.getMinutes())}): ${t || 'el que surt a la foto'}\n\n${FD_TXT()}`; };
+async function fdSend() {
+  if (!fdNew.t.trim() && !fdNew.f) return toast('Fes una foto o escriu què has menjat');
+  const text = fdMsgTxt(), data = fdNew.f ? { text, files: [fdNew.f] } : { text };
+  const cp = navigator.clipboard ? navigator.clipboard.writeText(text).then(() => true, () => false) : Promise.resolve(false);   // per si l'app de Claude només agafa la foto
+  if (navigator.share && (!navigator.canShare || navigator.canShare(data))) {
+    try { await navigator.share(data); } catch (e) { if (e.name !== 'AbortError') toast('No s\'ha pogut compartir'); return; }
+    if (fdNew.f && await cp) toast('Si el text no hi surt, enganxa\'l');
+  } else {
+    const w = window.open('https://claude.ai/new', '_blank'); if (w) w.opener = null;
+    toast(!await cp ? 'No s\'ha pogut copiar el text' : fdNew.f ? 'Text copiat: enganxa\'l i afegeix-hi la foto' : 'Text copiat: enganxa\'l al xat'); if (fdNew.f) return;
+  }
+  fdFast = Date.now() + 15 * 60e3; fdPicOff(true); fdNew.t = ''; fdBack = 0; render();
+}
+function viewFoodNew() {
+  return `<div class="card fdnew"><h2>Què has menjat?</h2>
+    <textarea rows="2" maxlength="600" aria-label="Què has menjat" placeholder="Arròs amb pollastre, un plat gran" oninput="fdNew.t=this.value">${esc(fdNew.t)}</textarea>
+    <div class="fdph">${fdNew.u ? `<img src="${fdNew.u}" alt="Foto del menjar"><button aria-label="Treure la foto" onclick="fdPicOff()">${ic('x')}</button>` : ''}</div>
+    <div class="row"><button onclick="$('fdcam').click()">${ic('cam')}Foto</button><button onclick="$('fdgal').click()">${ic('img')}Galeria</button></div>
+    <button class="primary" style="width:100%;margin-top:10px" onclick="fdSend()">Enviar a Claude</button>
+    <input id="fdcam" type="file" accept="image/*" capture="environment" style="display:none" onchange="fdPic(this.files[0]);this.value=''"><input id="fdgal" type="file" accept="image/*" style="display:none" onchange="fdPic(this.files[0]);this.value=''"></div>`;
+}
+function viewFoodSet() {
+  return `<div class="card"><h2>Menjar</h2>
+    ${fdKey() ? `<div class="pf-row"><span>Automàtic</span><b><button class="small" onclick="foodSync(true)">Mira ara</button><button class="small" onclick="foodOff()">Desconnecta</button></b></div>
+      <button style="width:100%;margin-top:10px" onclick="foodCopy()">Copiar instruccions per a Claude</button>`
+      : `<label for="fdkey">Clau de GitHub</label><div class="icur"><input id="fdkey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="primary" onclick="foodConnect()">Connecta</button></div>`}
+    ${fdMsg ? `<p class="imp">${fdMsg}</p>` : ''}</div>`;
+}
+// Targeta de l'inici: el total del dia i els àpats; en tocar-ne un, es pot corregir o esborrar
+const fdDay = () => ymd(dayBack(fdBack));
+function foodGo(n) { fdBack = Math.max(0, Math.min(60, fdBack + n)); fdEd = null; render(); }
+function foodEdit(i) { const d = fdDay(); fdEd = fdEd && fdEd.i === i ? null : { d, i, v: { ...food()[d].l[i] } }; render(); }
+async function foodSave(del) {
+  const e = fdEd, o = e && food()[e.d]; if (!o || fdBusy) return;
+  const key = fdKey(); if (!key || !navigator.onLine) return toast(key ? 'Cal connexió' : 'Connecta el menjar al perfil');
+  const l = o.l.slice(), num = (v, m) => Math.max(0, Math.min(m, Math.round(+v || 0)));
+  if (del) l.splice(e.i, 1); else l[e.i] = { ...e.v, n: String(e.v.n).trim().slice(0, 80) || 'Àpat', kcal: num(e.v.kcal, 9999), p: num(e.v.p, 999), c: num(e.v.c, 999), g: num(e.v.g, 999) };
+  fdBusy = true; let err = null;
+  try {
+    const body = JSON.stringify({ apats: l.map(x => ({ hora: x.h, nom: x.n, kcal: x.kcal, proteina: x.p, hidrats: x.c, greix: x.g })) }, null, 1);
+    const r = await fdApi(key, `/contents/dies/${e.d}.json`, { method: 'PUT', body: JSON.stringify({ message: `Climb: ${e.d}`, content: fdEnc(body), sha: o.sha }) });
+    food()[e.d] = { sha: r.content.sha, l }; save();
+  } catch (x) { err = x; }
+  fdBusy = false; if (err) { toast(fdErr(err)); if (err.st === 409 || err.st === 422) { fdEd = null; foodSync(true); } return; }
+  fdEd = null; render(); toast(del ? 'Àpat esborrat' : 'Àpat corregit');
+}
+function viewFood() {
+  if (!fdKey() && !Object.keys(food()).length) return '';
+  const wk = [...Array(7)].map((_, i) => ymd(dayBack(fdBack + 6 - i))), kc = wk.map(x => (foodSum(x) || {}).kcal || 0), mx = Math.max(1, ...kc);
+  const d = fdDay(), l = (food()[d] || {}).l || [], s = foodSum(d), nm = fdBack === 0 ? 'Avui' : fdBack === 1 ? 'Ahir' : chDay(d);
+  const ed = () => `<div class="fded"><input aria-label="Nom" maxlength="80" value="${esc(fdEd.v.n)}" oninput="fdEd.v.n=this.value"><div>${Object.entries(FD_N).map(([k, [n]]) => `<label>${n}<input type="number" inputmode="numeric" min="0" value="${fdEd.v[k]}" oninput="fdEd.v.${k}=this.value"></label>`).join('')}</div>
+    <div class="row"><button onclick="foodSave(true)">Esborrar</button><button class="primary" onclick="foodSave()">Desar</button></div></div>`;
+  return `<div class="card foodc"><div class="cardhead"><h2>Nutrició</h2><span class="fdnav"><button aria-label="Dia anterior" onclick="foodGo(1)">${ic('left')}</button><b>${nm}</b><button aria-label="Dia següent" ${fdBack ? '' : 'disabled'} onclick="foodGo(-1)">${ic('right')}</button></span></div>
+    ${s || kc.some(Boolean) ? `<div class="wsl"><div><b>${s ? fmtN(s.kcal) : '—'}</b><span>kcal</span></div><div class="wnit" aria-hidden="true">${wk.map((x, i) => `<i class="${kc[i] ? '' : 'no'}" data-t="${chDay(x)}" data-v="${kc[i] ? fmtN(kc[i]) : '—'}"><u style="height:${kc[i] ? Math.max(10, kc[i] / mx * 78) : 6}%;background:#f2c14e"></u><small>${'dg dl dt dc dj dv ds'.split(' ')[new Date(x + 'T12:00').getDay()]}</small></i>`).join('')}</div></div>` : ''}
+    ${s ? `<div class="wmt" style="--n:3">${['p', 'c', 'g'].map(k => `<div><b>${fmtN(s[k])}<small> g</small></b><span>${FD_N[k][0]}</span></div>`).join('')}</div>
+    <div class="fdl">${l.map((x, i) => { const on = fdEd && fdEd.d === d && fdEd.i === i; return `<button aria-expanded="${!!on}" onclick="foodEdit(${i})"><small>${x.h}</small><span>${esc(x.n)}</span><em>${fmtN(x.kcal)}</em></button>${on ? ed() : ''}`; }).join('')}</div>` : '<p class="muted fdno">Res apuntat</p>'}</div>`;
+}
+// Gràfiques del menjar: la mitjana és dels dies apuntats, perquè un dia sense apuntar no compti com a zero
+function chFood(B) {
+  const D = Object.keys(food()).filter(d => foodSum(d) && ago(d) >= 0 && ago(d) < B.R); if (!D.length) return '';
+  const T = Object.fromEntries(D.map(d => [d, foodSum(d)])), mean = (l, k) => l.length ? avg(l.map(d => T[d][k])) : 0, bs = [...Array(B.n)].map(() => []); D.forEach(d => { const i = B.idx(ago(d)); if (bs[i]) bs[i].push(d); });
+  const col = (title, k, c, u) => { const v = bs.map(l => mean(l, k)); return chCard(title, chCols(v, v.map(() => ''), v.map((x, i) => `${B.lab(i)}: ${x ? `${fmtN(x)} ${u}` : 'sense apuntar'}`), () => c) + chAxis(B), `Mitjana: ${fmtN(mean(D, k))} ${u} al dia`).replace('class="card chc"', 'class="card chc fdch"'); };
+  const g = [['Proteïna', 'p', 4, '#3fd1a4'], ['Hidrats', 'c', 4, '#f2c14e'], ['Greix', 'g', 9, '#a46ad6']].map(([n, k, f, c]) => [n, mean(D, k), mean(D, k) * f, c]), tot = g.reduce((a, x) => a + x[2], 0);
+  const L = {}; acts(0, 15).forEach(a => { L[a.date] = (L[a.date] || 0) + a.load; });
+  const X = [...Array(14)].map((_, i) => ymd(dayBack(13 - i))), kc = X.map(d => (foodSum(d) || {}).kcal || 0), ld = X.map(d => L[d] || 0), sl = X.map(d => (well()[d] || {}).sl || 0), hm = h => fmtH(h).replace(/<[^>]+>/g, '');
+  const tip = i => [`${chDay(X[i])}: ${kc[i] ? fmtN(kc[i]) + ' kcal' : 'sense apuntar'}`, `${Math.round(ld[i])} d'esforç`, sl[i] ? `${hm(sl[i])} de son` : ''].filter(Boolean).join(', ');
+  const r = (n, v, lab, c) => `<p class="efl">${n}</p>${chCols(v, X.map(lab), X.map((_, i) => tip(i)), () => c)}`, no = () => '';
+  return col('Calories', 'kcal', '#f2c14e', 'kcal') + col('Proteïna', 'p', '#3fd1a4', 'g')
+    + (tot ? chCard('Repartiment', `<div class="mbars">${g.map(([n, v, k, c]) => `<div class="chrow chh" style="--mc:${c}"><b>${n}</b><span><u style="width:${k / tot * 100}%"></u></span><em>${Math.round(k / tot * 100)} %</em></div>`).join('')}</div>`, `Al dia: ${g.map(x => `${Math.round(x[1])} g`).join(' · ')}`) : '')
+    + (kc.filter(Boolean).length > 1 ? chCard('Menjar, esforç i son', r('Calories', kc, no, '#f2c14e') + r('Esforç', ld, sl.some(Boolean) ? no : (d => +d.slice(8)), 'var(--accent)') + (sl.some(Boolean) ? r('Son', sl, d => +d.slice(8), '#3fd1a4') : ''), 'Últims 14 dies').replace('class="card chc"', 'class="card chc ef2 fdch"') : '');
+}
+// ---------- Salut: primer la nutrició, després el son i la resta del rellotge ----------
+function viewHealth() {
+  const B = chBuckets(), g = chFood(B) + chEffect(B) + chWell(B) + chSleep();
+  const seg = `<div class="seg chrange">${[[30, '30 dies'], [91, '3 mesos'], [366, '1 any']].map(([v, n]) => `<button class="${chR === v ? 'on' : ''}" aria-pressed="${chR === v}" onclick="chR=${v};render()">${n}</button>`).join('')}</div>`;
+  const off = [[!fdKey(), 'Connecta el menjar'], [!icu(), 'Connecta el rellotge']].filter(x => x[0]);
+  return viewFoodNew() + viewFood() + viewWell() + (off.length ? `<div class="card fdoff">${off.map(x => `<button onclick="go('profile');setTimeout(()=>{const e=$('${x[1].endsWith('menjar') ? 'fdkey' : 'icukey'}');if(e)e.scrollIntoView({block:'center'})},60)">${x[1]}${ic('right')}</button>`).join('')}</div>` : '') + (g ? seg + g : '');
 }
 // Fila de dades de Garmin a l'historial: pulsacions, calories, gràfica i esforç editable
 const fmtPace = p => `${Math.floor(p / 60)}:${pad2(Math.round(p % 60))}`, fmtSec = s => s >= 60 ? `${Math.floor(s / 60)}:${pad2(Math.round(s % 60))}` : `${Math.round(s)} s`;
@@ -4149,7 +4312,7 @@ function undoImport() {
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   const hadController = !!navigator.serviceWorker.controller;
   let updatePending = false;
-  const idle = () => !testOpen && !S.active && !picking && !wz && !itvRun && !mp && !almS && !document.body.classList.contains('gopen');
+  const idle = () => !testOpen && !fdNew.t && !fdNew.f && !fdEd && !S.active && !picking && !wz && !itvRun && !mp && !almS && !document.body.classList.contains('gopen');
   const tryReload = () => { if (updatePending && idle()) location.reload(); };
   navigator.serviceWorker.register('sw.js').then(reg => {
     const check = () => reg.update().catch(() => {}); check();
@@ -4192,6 +4355,6 @@ if (!S.testDay) { S.testDay = Math.min(26, new Date().getDate()); save(); }
 go(S.active ? 'session' : 'home');
 setInterval(() => { remindCheck(); homeRemind(); testRemind(); }, 30000); remindCheck(); testRemind(); testSync();
 // Cerca en obrir l'app o tornar-hi; si en aquell moment no toca (sessió en marxa, alarma, un full obert), ho torna a provar al cap de pocs segons
-icuSync(); document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (Date.now() - icuT > 20e3) icuT = 0; if (Date.now() - wellT > 60e3) wellT = 0; icuSync(); icuWell(); } }); setInterval(() => { if (!document.hidden) { icuSync(); icuWell(); } }, 4000); icuWell();
+icuSync(); document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (Date.now() - icuT > 20e3) icuT = 0; if (Date.now() - wellT > 60e3) wellT = 0; if (Date.now() - fdT > 20e3) fdT = 0; icuSync(); icuWell(); foodSync(); } }); setInterval(() => { if (!document.hidden) { icuSync(); icuWell(); foodSync(); } }, 4000); icuWell(); foodSync();
 setTimeout(sumCheck, 1500);   // deixa temps a l'alarma: si està sonant, el resum espera
 document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(sumCheck, 1500); });
