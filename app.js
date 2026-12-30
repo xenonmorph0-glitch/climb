@@ -241,13 +241,13 @@ function smooth(p) {
 }
 // Inici · Estat: com va la setmana respecte del que fas de costum, els dies entrenats i l'esforç de les últimes 8 setmanes
 function viewEstat() {
-  const m = metrics(), st = streakStats(), target = st.planned || S.profile.days || 3, z = effortZone(m.pain) || Array(8).fill(0), r = z[7] ? m.l7 / z[7] : 0, dset = trainedDates(), ti = (new Date().getDay() + 6) % 7;
+  const m = metrics(), st = streakStats(), target = st.planned || S.profile.days || 3, hu = hurtOn()[0], z = effortZone(hu ? 5 : m.pain) || Array(8).fill(0), r = z[7] ? m.l7 / z[7] : 0, dset = trainedDates(), ti = (new Date().getDay() + 6) % 7;
   const back = n => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - n); return ymd(d); };
   const [name, cls] = !r ? ['', ''] : r > Z_MAX ? ['Massa càrrega', 'bad'] : r > Z_HI ? ['Setmana forta', 'warn'] : r < Z_LO ? ['Setmana suau', 'low'] : ['Al punt', 'ok'];
   const lo = Math.ceil(z[7] * Z_LO), hi = Math.round(z[7] * Z_HI), v = Math.round(m.l7), wk = [...Array(8)].map((_, i) => actSum(acts((7 - i) * 7, (8 - i) * 7)).load), any = wk.some(Boolean);
   const days = 'dl dt dc dj dv ds dg'.split(' ').map((n, i) => { const on = i <= ti && dset.has(back(ti - i)), pl = planDay(i).length; return `<i class="${on ? 'on' : pl && i >= ti ? 'pl' : ''}${i === ti ? ' now' : ''}"><u>${on ? ic('check') : ''}</u><small>${n}</small></i>`; }).join('');
   return `<div class="card chc est"><div class="cardhead"><h2>Estat</h2>${deloadOn() ? '<span class="tag ok">Descàrrega</span>' : ''}${m.pain >= 5 ? `<span class="tag bad">Dolor ${m.pain}/10</span>` : ''}</div>
-    ${deloadOn() ? `<div class="esh ok"><b>Afluixa</b><span>Fins a ${S.deload.cap} d'esforç</span></div>` : r || z[7] ? `<div class="esh ${cls || 'low'}"><b>${name || 'Setmana suau'}</b><span>${r > Z_HI ? `${v - hi} per sobre de la zona bona` : r < Z_LO ? `Et falten ${Math.max(1, lo - v)} d'esforç per la zona bona` : 'Dins de la zona bona'}</span></div>
+    ${hu ? `<div class="esh bad"><b>Recupera't</b><span>Lesió · dia ${hurtDay(hu)}</span></div>` : deloadOn() ? `<div class="esh ok"><b>Afluixa</b><span>Fins a ${S.deload.cap} d'esforç</span></div>` : r || z[7] ? `<div class="esh ${cls || 'low'}"><b>${name || 'Setmana suau'}</b><span>${r > Z_HI ? `${v - hi} per sobre de la zona bona` : r < Z_LO ? `Et falten ${Math.max(1, lo - v)} d'esforç per la zona bona` : 'Dins de la zona bona'}</span></div>
     <div class="esg" role="img" aria-label="${name || 'Setmana suau'}"><u style="left:${Math.max(2, Math.min(98, r * 50)).toFixed(1)}%"></u></div>` : ''}
     <div class="esw"><div class="esd" role="img" aria-label="${st.thisWeek} de ${target} dies aquesta setmana">${days}</div><div class="esn"><b>${st.thisWeek}<small>/${target}</small></b><span>dies</span></div></div>
     ${st.streak > 1 ? `<div class="ess"><svg class="flame" viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="flg" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#d03a23"/><stop offset=".6" stop-color="#ee6a2c"/><stop offset="1" stop-color="#f2b84b"/></linearGradient></defs><path d="M12 1.5c.6 4.2 6.2 6.6 6.2 12.7a6.2 6.2 0 0 1-12.4 0c0-3 1.8-4.6 2.4-7.4 1.9 1.1 3 2.3 3.2 4.3 1.2-2.6 1.1-6.2.6-9.6z" fill="url(#flg)"/><path d="M12 22.2a3.3 3.3 0 0 1-3.3-3.3c0-2.1 1.9-3.2 3.3-5.3 1.4 2.1 3.3 3.2 3.3 5.3a3.3 3.3 0 0 1-3.3 3.3z" fill="#f7dc8a"/></svg><b>${st.streak}</b> setmanes seguides</div>` : ''}
@@ -428,7 +428,7 @@ function viewHome() {
   const dt = new Date().toLocaleDateString('ca-ES', { weekday: 'long', day: 'numeric', month: 'long' });
   const arrow = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6"/></svg>';
   return `
-  ${testHome()}<div class="hero">
+  ${hurtHome()}${testHome()}<div class="hero">
     <span class="vert" aria-hidden="true"></span>${eyeSvg()}
     <div class="date">${S.profile.name ? `${esc(S.profile.name)} · ` : ''}${dt}</div>
     <div class="big">${S.active ? S.active.edit ? 'Per completar' : 'Sessió en curs' : !items.length ? 'Dia de descans' : left ? 'Avui toca' : 'Fet per avui'}</div>
@@ -496,7 +496,7 @@ function chooseStart(k) {
 }
 function viewStartAsk() {
   if (startAsk === 'home') return viewHomeCard(HOME_EX()) + `<button class="small" style="width:100%" onclick="startAsk='on';render()">${ic('left')}Canviar de lloc</button>`;
-  return `<div class="card startask"><h2>On ets?</h2>
+  return `${hurtWarn()}<div class="card startask"><h2>On ets?</h2>
     <div class="tiles two big"><button onclick="chooseStart('pati')">${ic('pati')}<span>El pati<small>Escalada · Gym</small></span></button><button onclick="chooseStart('home')">${ic('home')}<span>A casa<small>${HOME_EX().length} entrenos</small></span></button></div>
     <button class="small" style="width:100%;margin-top:10px" onclick="startAsk=false;render()">Cancel·lar</button></div>`;
 }
@@ -1408,7 +1408,7 @@ function viewCharts() {
   const B = chBuckets(), all = acts(0, B.R * 2).map(a => ({ ...a, g: ago(a.date) })), A = all.filter(a => a.g < B.R), Q = all.filter(a => a.g >= B.R);
   const seg = `<div class="seg chrange">${[[30, '30 dies'], [91, '3 mesos'], [366, '1 any']].map(([v, n]) => `<button class="${chR === v ? 'on' : ''}" aria-pressed="${chR === v}" onclick="chR=${v};render()">${n}</button>`).join('')}</div>`;
   if (!A.length) return seg + `<div class="card"><div class="empty">${eyeSvg()}Encara no hi ha entrenaments</div></div>` + viewProgress();
-  return chYear() + seg + chEvo(A, Q, B) + chAcum(A, Q, B) + chHeat() + chCard('Mapa del cos', bodyMap(A)) + chRadar(A, Q) + chMuscRows(A, B) + chDonut(A) + chWeekday(A, B) + chIntens(A) + chBalance() + chScatter(A) + chHr() + chWatch(B) + chFeel() + chFocus(B) + chFatigue() + chPain(B) + chHang(B) + chStretch(B) + chHome(B) + chReps() + chTests() + chRecords() + viewProgress();
+  return chYear() + seg + chEvo(A, Q, B) + chAcum(A, Q, B) + chHeat() + chCard('Mapa del cos', bodyMap(A)) + chRadar(A, Q) + chMuscRows(A, B) + chDonut(A) + chWeekday(A, B) + chIntens(A) + chBalance() + chScatter(A) + chHr() + chWatch(B) + chFeel() + chFocus(B) + chFatigue() + chHurt(B) + chPain(B) + chHang(B) + chStretch(B) + chHome(B) + chReps() + chTests() + chRecords() + viewProgress();
 }
 // 1. Evolució: esforç, temps, entrenos (apilats per activitat) o intensitat
 function chEvo(A, Q, B) {
@@ -2378,6 +2378,81 @@ function togglePlanChip(i, k) {
 function askClearPlan(v) { planClearAsk = v; render(); }
 function clearPlan() { S.plan = {}; planOff = {}; planClearAsk = false; planAdd = -1; save(); render(); }
 
+// ---------- M'he lesionat: el que portaves el dia de la lesió queda com a tope, i avisa quan t'hi tornes a acostar ----------
+// S.hurt = [{ id, z: zona, date, cop: 1 si va ser un accident, t: nota, end: dia que ja estaves bé }]. Els valors surten sempre de l'historial.
+const HZ = { dits: ['Dits', 'els dits', ['dits']], canells: ['Canells', 'els canells', ['dits']], colzes: ['Colzes', 'els colzes', ['bracos', 'dits']], espatlles: ['Espatlles', 'les espatlles', ['espatlles']],
+  esquena: ['Esquena', 'l\'esquena', ['esquena']], genolls: ['Genolls', 'els genolls', ['cames']], turmells: ['Turmells', 'els turmells', ['cames']], altres: ['Una altra', 'el cos', null] };
+const hurts = () => (Array.isArray(S.hurt) ? S.hurt : []).filter(h => h && HZ[h.z] && /^\d{4}-\d\d-\d\d$/.test(h.date));
+const hurtOn = () => hurts().filter(h => !h.end);
+const hurtLoad = (l, z) => l.reduce((t, a) => t + (HZ[z][2] ? HZ[z][2].reduce((x, k) => x + (a.m[k] || 0), 0) : a.load), 0);
+const hNum = (v, d = 1) => v.toFixed(d).replace('.', ',');
+// Com estaves fa `g` dies: esforç de la zona en 7 dies, pujada respecte de les 4 setmanes d'abans, dies seguits, son i pols
+function hurtVals(z, g) {
+  const sum = (a, b) => hurtLoad(acts(g + a, g + b), z), dates = trainedDates(), day = n => ymd(dayBack(n)), W = well(), v = { m7: sum(0, 7) };
+  const p = sum(7, 35) / 4; v.r = p && Math.max(-1, ...[...dates].map(ago)) >= g + 21 ? v.m7 / p : 0;
+  let i = dates.has(day(g)) ? g : g + 1; v.dr = 0; while (dates.has(day(i))) { v.dr++; i++; }
+  const sl = [0, 1, 2].map(n => (W[day(g + n)] || {}).sl).filter(Boolean); v.sl = sl.length > 1 ? avg(sl) : 0;
+  const h = (W[day(g)] || {}).rhr || (W[day(g + 1)] || {}).rhr, b = [...Array(28)].map((_, n) => (W[day(g + 2 + n)] || {}).rhr).filter(Boolean); v.rhr = h && b.length > 4 ? h - avg(b) : 0;
+  return v;
+}
+// Què era fora del normal el dia de la lesió: això són els topes. Un accident no en posa cap.
+const HF = { m7: ['Esforç', v => Math.round(v), (v, a) => v > 0 && (!a.r || a.r >= .9)], r: ['Pujada', v => `×${hNum(v)}`, v => v >= 1.3], dr: ['Dies seguits', v => v, v => v >= 3], sl: ['Son', v => `${hNum(v)} h`, v => v > 0 && v < 6.5], rhr: ['Pols en repòs', v => `${v < 0 ? '−' : '+'}${Math.abs(Math.round(v))}`, v => v >= 4] };
+function hurtCaps(h) {
+  if (h.cop) return [];
+  const a = hurtVals(h.z, Math.max(0, ago(h.date))), n = hurtVals(h.z, 0);
+  return Object.keys(HF).filter(k => HF[k][2](a[k], a)).map(k => ({ k, cap: a[k], now: n[k], q: k === 'sl' ? n.sl ? a.sl / n.sl : 0 : Math.max(0, n[k] / a[k]) }));
+}
+// 0 lluny · 1 a prop · 2 al tope. Mana l'esforç; la resta compta si torna a coincidir
+function hurtLevel(c) {
+  const m = c.find(x => x.k === 'm7'), o = c.filter(x => x.k !== 'm7' && x.q >= 1).length;
+  if (!m) return o > 1 ? 1 : 0;
+  return m.q >= 1 || (m.q >= .85 && o) ? 2 : m.q >= .85 || (m.q >= .6 && o) ? 1 : 0;
+}
+function hurtWarn() {
+  const by = {}, on = hurtOn().map(h => h.z);
+  hurts().filter(h => h.end && !on.includes(h.z)).forEach(h => { const c = hurtCaps(h), l = hurtLevel(c); if (l && (!by[h.z] || l > by[h.z].l)) by[h.z] = { h, c, l }; });
+  return Object.values(by).map(({ h, c, l }) => `<div class="card hwarn l${l}"><h2>${warnI()}${l > 1 ? 'Para' : 'Compte'} amb ${HZ[h.z][1]}</h2><p>Com quan et vas lesionar (${chDay(h.date)})</p>${hurtRows(c.filter(x => x.k === 'm7' || x.q >= 1))}</div>`).join('');
+}
+const hurtRows = c => `<div class="mbars hrows">${c.map(x => `<div class="chrow chh" style="--mc:${x.q >= 1 ? 'var(--bad)' : x.q >= .85 ? '#f2c14e' : '#3fd1a4'}"><b>${HF[x.k][0]}</b><span><u style="width:${Math.min(100, x.q * 100).toFixed(0)}%"></u></span><em>${x.k !== 'm7' && !x.now ? '—' : HF[x.k][1](x.now)}<small> / ${HF[x.k][1](x.cap)}</small></em></div>`).join('')}</div>`;
+const hurtDay = h => Math.max(0, ago(h.date)) + 1;
+const hurtHome = () => hurtOn().map(h => `<div class="card hon"><div><b>Lesió · ${HZ[h.z][0].toLowerCase().replace('una altra', 'cos')}</b><small>Dia ${hurtDay(h)}</small></div><button onclick="hurtEnd(${+h.id})">Ja estic bé</button></div>`).join('') + hurtWarn();
+let hurtNew = null, hurtDel = 0;
+function hurtOpen() { hurtNew = { z: '', date: today(), cop: 0, t: '' }; render(); }
+function hurtSave() {
+  const n = hurtNew; if (!n) return;
+  if (!n.z) return toast('Tria on t\'has fet mal');
+  if (!/^\d{4}-\d\d-\d\d$/.test(n.date) || n.date > today()) return toast('Revisa el dia');
+  S.hurt = [...hurts(), { id: Date.now(), z: n.z, date: n.date, ...(n.cop ? { cop: 1 } : {}), ...(n.t.trim() ? { t: n.t.trim() } : {}) }]; hurtNew = null; save(); testSync(); render(); toast('Lesió apuntada');
+}
+function hurtEnd(id) { const h = hurts().find(x => x.id === id); if (!h) return; h.end = today(); save(); testSync(); render(); toast('M\'alegro!'); }
+function hurtRm(id) { if (hurtDel !== id) { hurtDel = id; return render(); } hurtDel = 0; S.hurt = hurts().filter(x => x.id !== id); save(); testSync(); render(); }
+function viewHurt() {
+  const n = hurtNew, l = [...hurts()].sort((a, b) => (!!a.end - !!b.end) || (a.date < b.date ? 1 : -1));
+  const form = n && `<label>On?</label><div class="chips">${Object.entries(HZ).map(([k, z]) => `<button class="chip${n.z === k ? ' on' : ''}" aria-pressed="${n.z === k}" onclick="hurtNew.z='${k}';render()">${z[0]}</button>`).join('')}</div>
+    <label>Com?</label><div class="seg">${['Per esforç', 'Cop o caiguda'].map((x, i) => `<button class="${n.cop === i ? 'on' : ''}" aria-pressed="${n.cop === i}" onclick="hurtNew.cop=${i};render()">${x}</button>`).join('')}</div>
+    <label for="hudate">Quin dia?</label><input id="hudate" type="date" max="${today()}" value="${esc(n.date)}" onchange="hurtNew.date=this.value">
+    <label for="hunote">Què feies?</label><input id="hunote" maxlength="80" autocomplete="off" placeholder="Opcional" value="${esc(n.t)}" oninput="hurtNew.t=this.value">
+    <p class="row" style="margin:14px 0 0"><button onclick="hurtNew=null;render()">Cancel·lar</button><button class="primary" onclick="hurtSave()">Desar</button></p>`;
+  return `<div class="card hurtc"><h2>Lesions</h2>${form || `<button class="hbtn" onclick="hurtOpen()">${ic('warn')}M'he lesionat</button>`}
+    ${l.map(h => { const c = hurtCaps(h); return `<div class="hit"><div class="cardhead"><b>${HZ[h.z][0]}</b><small>${chDay(h.date)}</small>${h.end ? '' : `<span class="tag bad">Dia ${hurtDay(h)}</span>`}</div>
+      ${h.t ? `<p class="muted">${esc(h.t)}</p>` : ''}${c.length ? `<p class="hcap"><span>Ara / tope</span></p>${hurtRows(c)}` : `<p class="muted">${h.cop ? 'Cop o caiguda, sense tope' : !hurtVals(h.z, Math.max(0, ago(h.date))).m7 ? 'Sense tope: no hi ha entrenos d\'aquells dies' : 'Sense tope: no portaves res fora del normal'}</p>`}
+      <div class="padd">${h.end ? '' : `<button class="primary" onclick="hurtEnd(${+h.id})">Ja estic bé</button>`}<button class="${hurtDel === h.id ? 'danger' : ''}" onclick="hurtRm(${+h.id})">${hurtDel === h.id ? 'Segur?' : 'Esborrar'}</button></div></div>`; }).join('')}</div>`;
+}
+// Gràfica: esforç de la zona lesionada (7 dies acumulats) dia a dia, amb el tope i el dia de cada lesió
+function chHurt(B) {
+  return [...new Set(hurts().map(h => h.z))].map(z => {
+    const D = B.R, d = Array(D + 7).fill(0); acts(0, D + 7).forEach(a => { d[ago(a.date)] += hurtLoad([a], z); });
+    const H = hurts().filter(h => h.z === z), caps = H.map(h => (hurtCaps(h).find(c => c.k === 'm7') || {}).cap).filter(Boolean), cap = caps.length ? Math.min(...caps) : 0, st = D > 100 ? 3 : 1, P = [];
+    for (let g = D - 1; g >= 0; g--) if (g % st === 0) P.push([g, d.slice(g, g + 7).reduce((a, b) => a + b, 0)]);
+    const mx = Math.max(1, cap, ...P.map(p => p[1])) * 1.08, X = g => 4 + (1 - g / (D - 1)) * 288, Y = v => 112 - v / mx * 104, w = 288 / P.length, now = P[P.length - 1][1], hd = g => H.some(h => ago(h.date) <= g && ago(h.date) > g - st);
+    return chCard(`Esforç i lesió · ${HZ[z][0].toLowerCase().replace('una altra', 'cos')}`, `<svg class="chs" viewBox="0 0 296 118" role="img" aria-label="Esforç de 7 dies: ${Math.round(now)}${cap ? `, tope ${Math.round(cap)}` : ''}"><line x1="4" x2="292" y1="112" y2="112" class="chx"/>
+      ${H.filter(h => ago(h.date) >= 0 && ago(h.date) < D).map(h => `<line x1="${X(ago(h.date)).toFixed(1)}" x2="${X(ago(h.date)).toFixed(1)}" y1="4" y2="112" stroke="var(--bad)" stroke-width="2"/>`).join('')}
+      ${cap ? `<line x1="4" x2="292" y1="${Y(cap).toFixed(1)}" y2="${Y(cap).toFixed(1)}" stroke="#f2c14e" stroke-width="1.5" stroke-dasharray="5 4"/>` : ''}<polyline points="${P.map(p => `${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join(' ')}" class="chl" stroke="var(--text)"/>
+      ${P.map(([g, v]) => `<g class="chp" data-t="${chDay(dayBack(g))}: ${Math.round(v)}${hd(g) ? ' · lesió' : ''}"><rect x="${(X(g) - w / 2).toFixed(1)}" y="0" width="${w.toFixed(1)}" height="118"/><line x1="${X(g).toFixed(1)}" x2="${X(g).toFixed(1)}" y1="6" y2="112"/><circle cx="${X(g).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="4"/></g>`).join('')}</svg>
+      <div class="wkl"><span>${chDay(dayBack(D - 1))}</span><span>ara</span></div>${chLeg([...(cap ? [['#f2c14e', 'Tope']] : []), ['var(--bad)', 'Lesió']])}`, cap ? `Ara: ${Math.round(now)} de ${Math.round(cap)}` : `Ara: ${Math.round(now)}`);
+  }).join('');
+}
+
 // ---------- Lesions: protocol de rehabilitació de politja ----------
 // Mentre hi ha una lesió activa, el protocol surt a Pla i a Inici. Quan es completa l'última fase, la lesió
 // s'esborra sola i es mostra un avís amb consells per no recaure. És orientatiu: no substitueix un fisioterapeuta.
@@ -2410,6 +2485,8 @@ const injById = id => injList().find(j => j.id === id);
 const injName = j => `${j.zone} · ${j.finger.toLowerCase()} ${j.hand}`;
 // Exercicis del pla que poden carregar el dit lesionat (es marquen amb ⚠)
 function injRisk(name) {
+  const mu = hurtOn().length && !/^(Estirament|Mobilitat|Foam|Massilla)/.test(name) && muscOf(name);
+  if (mu && hurtOn().some(h => (HZ[h.z][2] || []).some(k => mu[k] >= .5))) return true;   // carrega la zona lesionada
   return injList().some(j => j.phase <= 2 ? PLAN_CATALOG['Escalada'].concat(PLAN_CATALOG['Dits i antebraços'], PLAN_CATALOG['Esquena'], ['Hangboard a casa', 'Megos Hang', 'Dominades a la barra de casa']).includes(name) && !FOREARM_OK.includes(name)
     : j.phase === 3 ? HARD_FINGER.includes(name) : false);
 }
@@ -2639,6 +2716,7 @@ function viewProfileSummary() {
     ${row('El meu roco', p.gym ? esc(p.gym) : '<em>—</em>')}
     ${row('Inici del cicle', sd)}
   </div>
+  ${viewHurt()}
   ${viewTestCard()}
   ${viewGarmin()}
   ${viewFoodSet()}
@@ -2718,7 +2796,7 @@ function viewTestCard() {
     <div class="tset"><label for="tday">Comença el dia</label><select id="tday" onchange="S.testDay=+this.value;save();testSync();render()">${[...Array(26)].map((_, i) => `<option ${i + 1 === S.testDay ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></div>
     <div class="padd"><button aria-pressed="${ok}" onclick="testNotifTog()">${ok ? ic('check') + 'Avís activat' : 'Avisa\'m'}</button><button onclick="testIcs()">Al calendari</button></div></div>`;
 }
-const testHome = () => testDue() || testLate() ? `<div class="card thome"><b>Test mensual</b><p>${testLeft()}</p><div class="thi" aria-hidden="true">${TESTS.map(t => `<img src="exercicis/${t.img}" alt="">`).join('')}</div><button onclick="openTest()">Fer el test ${ic('next')}</button></div>` : '';
+const testHome = () => !hurtOn().length && !hurtWarn().includes('hwarn l2') && (testDue() || testLate()) ? `<div class="card thome"><b>Test mensual</b><p>${testLeft()}</p><div class="thi" aria-hidden="true">${TESTS.map(t => `<img src="exercicis/${t.img}" alt="">`).join('')}</div><button onclick="openTest()">Fer el test ${ic('next')}</button></div>` : '';
 // Avisos: amb l'app oberta, un per dia; amb l'app tancada, el navegador desperta sw.js de tant en tant (només Android amb l'app instal·lada)
 async function testNotifTog() {
   if (S.testNotif && notifSupported() && Notification.permission === 'granted') { S.testNotif = false; save(); testSync(); return render(); }
@@ -2728,10 +2806,10 @@ async function testNotifTog() {
   try { await (await navigator.serviceWorker.ready).periodicSync.register('test', { minInterval: 12 * 36e5 }); toast('Avís activat'); } catch { toast('Activat amb l\'app oberta: afegeix-lo també al calendari'); }
 }
 async function testSync() {   // deixa la finestra on sw.js la pugui llegir
-  try { const w = testWin(); await (await caches.open('climb-img-1')).put('./_avis.json', new Response(JSON.stringify({ on: !!S.testNotif, from: w.from, to: w.to, last: S.testNote || '' }))); } catch {}
+  try { const w = testWin(); await (await caches.open('climb-img-1')).put('./_avis.json', new Response(JSON.stringify({ on: !!S.testNotif && !hurtOn().length, from: w.from, to: w.to, last: S.testNote || '' }))); } catch {}
 }
 function testRemind() {
-  if (!S.testNotif || !testDue() || S.testNote === today() || new Date().getHours() < 9) return;
+  if (!S.testNotif || hurtOn().length || !testDue() || S.testNote === today() || new Date().getHours() < 9) return;
   if (notifyNow('Test mensual', testLeft())) { S.testNote = today(); save(); testSync(); }
 }
 function testIcs() {
@@ -4312,7 +4390,7 @@ function undoImport() {
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   const hadController = !!navigator.serviceWorker.controller;
   let updatePending = false;
-  const idle = () => !testOpen && !fdNew.t && !fdNew.f && !fdEd && !S.active && !picking && !wz && !itvRun && !mp && !almS && !document.body.classList.contains('gopen');
+  const idle = () => !testOpen && !hurtNew && !fdNew.t && !fdNew.f && !fdEd && !S.active && !picking && !wz && !itvRun && !mp && !almS && !document.body.classList.contains('gopen');
   const tryReload = () => { if (updatePending && idle()) location.reload(); };
   navigator.serviceWorker.register('sw.js').then(reg => {
     const check = () => reg.update().catch(() => {}); check();

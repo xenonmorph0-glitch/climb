@@ -1932,3 +1932,12 @@ button > .ic:first-child:not(:only-child) { margin-right: 8px; }
 .fdph button { position: absolute; right: 8px; top: 18px; width: 44px; height: 44px; padding: 0; border-radius: 50%; display: grid; place-items: center; background: rgba(20, 17, 15, .78); } .fdph button .ic { margin: 0 !important; }
 .fdoff button { display: flex; align-items: center; justify-content: space-between; width: 100%; } .fdoff button + button { margin-top: 8px; }
 .fdnew textarea { font: inherit; font-size: 16px; line-height: 1.4; } .fdnew .row .ic { margin: 0 8px 0 0 !important; }
+
+/* Lesions */
+.hbtn { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 50px; font-weight: 700; color: #ffb3a8; border: 1px solid rgba(224, 85, 85, .5); background: rgba(224, 85, 85, .12); }
+.hbtn .ic { width: 20px; height: 20px; }
+.hit { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); } .hit .cardhead { justify-content: flex-start; gap: 8px; align-items: baseline; } .hit .cardhead small { color: var(--muted); } .hit .cardhead .tag { margin-left: auto; }
+.hit p { margin: 6px 0; } .hcap { text-align: right; font-size: 12px; color: var(--muted); } .hit .padd { margin-top: 12px; }
+.hrows .chrow { grid-template-columns: 96px 1fr 92px; } .hrows em { white-space: nowrap; } .hrows em small { display: inline; margin: 0; color: var(--muted); font-size: 12px; font-weight: 500; }
+.hon { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-color: rgba(224, 85, 85, .5); } .hon b, .hon small { display: block; } .hon b { font-size: 17px; } .hon small { color: var(--muted); font-size: 14px; } .hon button { flex: none; min-height: 44px; }
+.hwarn { border-color: rgba(242, 193, 78, .55); } .hwarn.l2 { border-color: var(--bad); } .hwarn h2 { margin: 0; } .hwarn p { margin: 6px 0 10px; color: var(--muted); font-size: 14px; }
