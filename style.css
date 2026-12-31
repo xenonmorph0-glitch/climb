@@ -1941,3 +1941,8 @@ button > .ic:first-child:not(:only-child) { margin-right: 8px; }
 .hrows .chrow { grid-template-columns: 96px 1fr 92px; } .hrows em { white-space: nowrap; } .hrows em small { display: inline; margin: 0; color: var(--muted); font-size: 12px; font-weight: 500; }
 .hon { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-color: rgba(224, 85, 85, .5); } .hon b, .hon small { display: block; } .hon b { font-size: 17px; } .hon small { color: var(--muted); font-size: 14px; } .hon button { flex: none; min-height: 44px; }
 .hwarn { border-color: rgba(242, 193, 78, .55); } .hwarn.l2 { border-color: var(--bad); } .hwarn h2 { margin: 0; } .hwarn p { margin: 6px 0 10px; color: var(--muted); font-size: 14px; }
+.effr { gap: 10px 0; margin: 10px 0; padding: 10px 0 0; } .effr b { font-size: 17px; } .effr .on b { color: var(--accent-soft); } .effr span { font-size: 11px; }
+.fdv { margin: 2px 0 16px; } .fdv b { display: block; font-size: 19px; line-height: 1.25; } .fdv span { display: block; margin-top: 4px; color: var(--muted); font-size: 14px; }
+.chrow.fdm { grid-template-columns: 76px 1fr 104px; } .fdm em { white-space: nowrap; } .fdm em small { display: inline; margin: 0; color: var(--muted); font-size: 12px; font-weight: 500; }
+.fdwhy { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; } .fdwhy .tag { margin: 0; } .fdwhy button.tag { min-height: 0; width: auto; box-shadow: none; position: relative; } .fdwhy button.tag::after { content: ''; position: absolute; inset: -10px -4px; }
+.need .chb > span { position: relative; } .need s { position: absolute; left: 6%; right: 6%; height: 2px; margin-bottom: -1px; border-radius: 2px; background: var(--text); text-decoration: none; }
